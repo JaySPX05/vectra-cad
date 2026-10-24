@@ -4,6 +4,12 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.2.1 — trademark notice
+
+- **Help → About** now states that AutoCAD and DWG are trademarks of Autodesk, Inc. and that Vectra CAD is not
+  affiliated with or endorsed by Autodesk. The same notice is in the README and `THIRD_PARTY_NOTICES.md`.
+- The installer's copyright field shows a proper copyright notice instead of the licence name.
+
 ## 0.2.0 — more drawing space
 
 - **Properties pops up only when something is selected.** It floats over the right edge of the drawing, so selecting
