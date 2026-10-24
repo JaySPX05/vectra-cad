@@ -18,3 +18,7 @@ includes the GPL-3.0 components below.
 
 ## Sample DWG/DXF drawings in `public/samples/public/`
 - `example_*.dwg` / `example_*.dxf` come from the LibreDWG test suite (GPL-3.0).
+
+## Trademarks
+- AutoCAD and DWG are trademarks of Autodesk, Inc. Vectra CAD is not affiliated with or endorsed by Autodesk.
+  They are named only to describe file compatibility.

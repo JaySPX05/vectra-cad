@@ -36,7 +36,7 @@
   "build": {
     "appId": "local.vectracad.app",
     "productName": "Vectra CAD",
-    "copyright": "GPL-3.0-or-later",
+    "copyright": "Copyright © 2026 JaySPX05",
     "directories": {
       "output": "release",
       "buildResources": "build"

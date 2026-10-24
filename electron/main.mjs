@@ -183,7 +183,7 @@ function buildMenu() {
             type: 'info',
             title: 'About Vectra CAD',
             message: `Vectra CAD ${app.getVersion()}`,
-            detail: 'DXF/DWG viewer and editor. Works fully offline.\n\nLicensed under the GNU GPL v3.0. DWG reading uses LibreDWG (GPL-3.0); the Roman Simplex font is based on the Hershey fonts. See the licence files in the installation folder.',
+            detail: 'DXF/DWG viewer and editor. Works fully offline.\n\nLicensed under the GNU GPL v3.0. DWG reading uses LibreDWG (GPL-3.0); the Roman Simplex font is based on the Hershey fonts. See the licence files in the installation folder.\n\nAutoCAD and DWG are trademarks of Autodesk, Inc. Vectra CAD is not affiliated with or endorsed by Autodesk.',
           }),
         },
         { label: 'Licence files', click: () => shell.showItemInFolder(path.join(here, '..', 'LICENSE')) },

@@ -4,6 +4,8 @@ A browser app that opens AutoCAD drawings (DXF), shows them in full detail and l
 edit and save them. It was built **clean-room from the public file specifications**
 (Autodesk *DXF Reference*). No AutoCAD binaries were inspected or decompiled.
 
+AutoCAD and DWG are trademarks of Autodesk, Inc. Vectra CAD is not affiliated with, sponsored or endorsed by Autodesk.
+
 ## Download and install (Windows)
 
 1. Open the **[latest release](https://github.com/JaySPX05/vectra-cad/releases/latest)**. Older versions are on the
