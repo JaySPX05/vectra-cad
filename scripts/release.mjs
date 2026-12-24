@@ -21,7 +21,7 @@ const tag = `v${version}`;
 const changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
 const m = new RegExp(`^## ${version.replace(/\./g, '\\.')}\\b[^\\n]*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm').exec(changelog);
 if (!m) fail(`CHANGELOG.md has no "## ${version}" section. Add the release notes first.`);
-const title = changelog.match(new RegExp(`^## ${version.replace(/\./g, '\\.')}[^\\n]*`, 'm'))[0].replace(/^## /, '');
+const title = changelog.match(new RegExp(`^## ${version.replace(/\./g, '\\.')}[^\\n]*`, 'm'))[0].replace(/^## /, '').trim();
 const notes = m[1].trim();
 
 // the release must describe committed, pushed code
