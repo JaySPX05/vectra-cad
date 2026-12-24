@@ -165,7 +165,8 @@ function dimensionRecord(doc: DxfDocument, spec: DimSpec, ucs: Ucs, props: NewPr
       const q2: Vec3 = [2 * c[0] - q[0], 2 * c[1] - q[1], 2 * c[2] - q[2]];
       defs = pt(10, spec.kind === 'radius' ? c : q2);
       sub = [...S(spec.kind === 'radius' ? 'AcDbRadialDimension' : 'AcDbDiametricDimension'), ...pt(15, q), group(40, 0)];
-      userText = ocs(tp);
+      // with DIMTIX the click only sets the line's direction; the label is centred on it
+      if (!Number(spec.overrides?.DIMTIX ?? st.v.DIMTIX)) userText = ocs(tp);
       break;
     }
     case 'angular3':

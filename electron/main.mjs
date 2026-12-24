@@ -141,9 +141,12 @@ function buildMenu() {
     {
       label: '&File',
       submenu: [
+        item('&New drawing', 'new', 'CmdOrCtrl+N'),
         item('&Open…', 'open', 'CmdOrCtrl+O'),
         item('&Save', 'save', 'CmdOrCtrl+S'),
         item('Save &As…', 'saveAs', 'CmdOrCtrl+Shift+S'),
+        { type: 'separator' },
+        item('&Close drawing', 'closeTab', 'CmdOrCtrl+W'),
         { type: 'separator' },
         { role: 'recentDocuments', visible: process.platform !== 'win32' },
         { label: 'E&xit', role: 'quit' },
@@ -226,7 +229,7 @@ function createWindow() {
       defaultId: 0,
       cancelId: 2,
       title: 'Vectra CAD',
-      message: 'Save changes to the drawing?',
+      message: 'Save changes to the modified drawings?',
       detail: docState.title.replace(/ — Vectra CAD$/, ''),
     });
     if (response === 0) send('menu', 'saveThenClose');

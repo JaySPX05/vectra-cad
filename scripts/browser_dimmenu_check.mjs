@@ -1,4 +1,4 @@
-// The Measure / Dimension toolbar dropdown: lists every entry, each starts its command.
+// The Annotate ribbon tab: lists its groups and buttons, each button starts its command.
 // Usage: node scripts/browser_dimmenu_check.mjs <outDir> [baseUrl]
 import { chromium } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
@@ -16,15 +16,15 @@ await page.waitForTimeout(1200);
 await page.selectOption('.toolbar-select', 'ucs_dims.dxf');
 await page.waitForTimeout(600);
 
-const menu = page.locator('select[title="Measure & dimension"]');
-console.log('measure button gone:', (await page.locator('button', { hasText: 'Measure distance' }).count()) === 0);
-const groups = await menu.evaluate((s) => [...s.querySelectorAll('optgroup')].map((g) => `${g.label}: ${[...g.children].map((o) => o.textContent).join(', ')}`));
+await page.click('.rtab[data-tab=annotate]');
+const pane = page.locator('.rpane[data-tab=annotate]');
+const groups = await pane.evaluate((p) => [...p.querySelectorAll('.rgroup')].map((g) => `${g.querySelector('.rgroup-label').textContent}: ${[...g.querySelectorAll('[data-cmd]')].map((b) => b.textContent).join(', ')}`));
 console.log(groups.join('\n'));
-await page.screenshot({ path: join(out, 'toolbar.png'), clip: { x: 0, y: 0, width: 1600, height: 80 } });
+await page.screenshot({ path: join(out, 'toolbar.png'), clip: { x: 0, y: 0, width: 1600, height: 130 } });
 
 // each entry starts its command (prompt appears), Esc cancels
-for (const v of await menu.evaluate((s) => [...s.querySelectorAll('option')].map((o) => o.value).filter(Boolean))) {
-  await menu.selectOption(v);
+for (const v of await pane.evaluate((p) => [...p.querySelectorAll('[data-cmd]')].map((b) => b.dataset.cmd))) {
+  await page.click(`[data-cmd=${v}]`);
   await page.waitForTimeout(120);
   const prompt = await page.locator('.cmd-prompt').innerText();
   console.log(v.padEnd(12), '->', prompt);
@@ -40,7 +40,7 @@ await page.locator('canvas.viewport').click({ position: { x: 5, y: 5 } });
 await page.keyboard.press('Escape');
 await type('DIMLINEAR', '0,0', '120,0', '60,-15');
 await page.evaluate(() => { const a = window.__app; a.select([a.scene.items.find((g) => g.rec.type === 'DIMENSION').rec], 'replace'); });
-await menu.selectOption('DIMEDIT');
+await page.click('[data-cmd=DIMEDIT]');
 await page.waitForTimeout(100);
 await page.locator('.cmd-input').fill('W = <>');
 await page.locator('.cmd-input').press('Enter');

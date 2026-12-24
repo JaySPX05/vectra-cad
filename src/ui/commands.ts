@@ -1,11 +1,12 @@
 import { openDimStyleManager } from './dimstyle-dialog';
-import type { DxfRecord } from '../dxf/record';
+import { DxfRecord } from '../dxf/record';
 import { App, CancelError, type P2 } from './app';
 import { h } from './dom';
 import { newArc, newCircle, newLine, newPolyline, newText, ensureLayer } from '../edit/create';
 import { type Similarity, similarityInUcs, transformEntity, canTransform } from '../edit/transform';
 import { Ucs, deleteNamedUcs, namedUcsList, saveNamedUcs, setHeaderGroups } from '../model/ucs';
-import { apply, cross, norm, ocsToWcs } from '../geom/ocs';
+import { apply, cross, norm, ocsToWcs, sub as sub3 } from '../geom/ocs';
+import { vertices } from '../render/geometry';
 import { type DimSpec, previewDimension } from '../dims/create';
 import { DIMVAR, dimStyle, dimStyleFor } from '../dims/style';
 import { type DynText, readDynamic } from '../dims/dynamic';
@@ -17,6 +18,10 @@ import { arcPoints, circlePoints } from '../geom/tessellate';
 import type { Style } from '../render/style';
 import { fitView, type VisualStyle } from '../render/canvas';
 import { PRESET_VIEWS, TOP, project } from '../geom/view';
+import { getViewRes } from '../geom/tessellate';
+import { stretchEntity } from '../edit/stretch';
+import { buildDimension } from '../dims/build';
+import { STANDARD_LINETYPES } from '../model/linetypes';
 
 const DEG = Math.PI / 180;
 
@@ -43,9 +48,13 @@ function transformedPreview(app: App, recs: DxfRecord[], t: Similarity): Prim3[]
   for (const r of recs.slice(0, 300)) {
     if (!canTransform(r)) continue;
     const c = r.clone();
+    const dim = r.type === 'DIMENSION';
+    // a dimension's transform also moves its block: preview a copy that has none, drawn from its points
+    if (dim) c.set(2, '*PREVIEW');
     try {
       transformEntity(c, t, app.doc);
-      copies.push(c);
+      if (dim) copies.push(...(buildDimension(app.doc, c, dimStyleFor(app.doc, c))?.entities ?? []));
+      else copies.push(c);
     } catch {
       /* skip */
     }
@@ -83,7 +92,7 @@ async function needPoint(app: App, msg: string, opts: Parameters<App['getPoint']
 }
 
 function props(app: App) {
-  return { layer: app.currentLayer };
+  return { layer: app.currentLayer, color: app.currentColor, linetype: app.currentLinetype };
 }
 
 // ---- commands -----------------------------------------------------------------------------------
@@ -641,10 +650,11 @@ const COMMANDS: CommandDef[] = [
   {
     name: 'UCS', aliases: [], help: 'User coordinate system: pick a new origin (then optional X axis / XY plane points), or World/Previous/View/X/Y/Z/NAmed',
     async run(app) {
-      const v = await app.getPoint('Specify origin of UCS or [NAmed/Previous/View/World/X/Y/Z] <World>', {
-        keywords: ['NAmed', 'Previous', 'View', 'World', 'X', 'Y', 'Z'], allowEmpty: true,
+      const v = await app.getPoint('Specify origin of UCS or [OBject/NAmed/Previous/View/World/X/Y/Z] <World>', {
+        keywords: ['OBject', 'NAmed', 'Previous', 'View', 'World', 'X', 'Y', 'Z'], allowEmpty: true,
       });
       const cur = app.ucs;
+      if (v === 'OBject') return ucsFromObject(app);
       if (v === null || v === 'World') {
         app.setUcs(Ucs.WORLD);
         return app.log('UCS: World');
@@ -670,13 +680,26 @@ const COMMANDS: CommandDef[] = [
       if (!isPoint(v)) return;
       // origin, then optionally a point on the new X axis and one in the new XY plane (3-point UCS)
       const o = cur.toWcs(v);
-      const px = await app.getPoint('Specify point on X-axis or <Accept>', { base: v, allowEmpty: true, preview: (p) => [pline(app.ucs, [v, p])] });
+      // previews show the axes the new UCS would get, so the picks can be checked before clicking
+      const px = await app.getPoint('Specify point on X-axis or <Accept>', {
+        base: v, allowEmpty: true,
+        preview: (p) => {
+          const x = norm(sub3(cur.toWcs(p), o));
+          return Math.hypot(...cross(cur.z, x)) > 1e-9 ? axesPreview(app, new Ucs(o, x, cross(cur.z, x))) : [];
+        },
+      });
       if (!isPoint(px)) {
         app.setUcs(cur.withOrigin(o));
         return app.log(`UCS origin set to ${fmtP(o)} (WCS).`);
       }
       const pxW = cur.toWcs(px);
-      const py = await app.getPoint('Specify point on the XY plane or <Accept>', { base: v, allowEmpty: true, preview: (p) => [pline(app.ucs, [v, px, p])] });
+      const py = await app.getPoint('Specify point on the XY plane or <Accept>', {
+        base: v, allowEmpty: true,
+        preview: (p) => {
+          const u = Ucs.threePoint(o, pxW, cur.toWcs(p));
+          return u ? axesPreview(app, u) : [pline(app.ucs, [v, px])];
+        },
+      });
       let next: Ucs | null;
       if (isPoint(py)) next = Ucs.threePoint(o, pxW, cur.toWcs(py));
       else {
@@ -702,6 +725,97 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
+    name: 'STRETCH', aliases: ['S'], help: 'Stretch: select by crossing window; points inside move, objects fully inside move whole',
+    async run(app) {
+      const c1 = await needPoint(app, 'Select objects to stretch by crossing-window: specify first corner');
+      const c2 = await needPoint(app, 'Specify opposite corner', { preview: (p) => [pline(app.ucs, [c1, [p[0], c1[1]], p, [c1[0], p[1]]], true)] });
+      const lo = [Math.min(c1[0], c2[0]), Math.min(c1[1], c2[1])], hi = [Math.max(c1[0], c2[0]), Math.max(c1[1], c2[1])];
+      const eps = 1e-9 * Math.max(1, hi[0] - lo[0], hi[1] - lo[1]);
+      const inside = (p: Vec3) => {
+        const u = app.ucs.fromWcs(p);
+        return u[0] >= lo[0] - eps && u[0] <= hi[0] + eps && u[1] >= lo[1] - eps && u[1] <= hi[1] + eps;
+      };
+      // candidates: everything the window crosses (camera-space box of its corners)
+      const cams = [c1, c2, [c1[0], c2[1]] as P2, [c2[0], c1[1]] as P2].map((p) => project(app.scene.rot, app.ucs.toWcs(p)));
+      const box: [number, number, number, number] = [Math.min(...cams.map((c) => c[0])), Math.min(...cams.map((c) => c[1])), Math.max(...cams.map((c) => c[0])), Math.max(...cams.map((c) => c[1]))];
+      const recs = app.scene.inRect(box, true).map((g) => g.rec);
+      if (!recs.length) return app.log('Nothing found in the window.', 'warn');
+      app.select(recs, 'replace');
+      app.log(`${recs.length} found`);
+      try {
+        const base = await needPoint(app, 'Specify base point');
+        const to = await needPoint(app, 'Specify second point', {
+          base, preview: (p) => stretchPreview(app, recs, inside, base, p),
+        });
+        const d = app.ucs.dirToWcs([to[0] - base[0], to[1] - base[1], 0]);
+        const n = app.editor.stretch(recs, inside, d[0], d[1]);
+        app.log(`Stretched ${n.stretched}, moved ${n.moved} object(s).`);
+      } finally {
+        app.clearSelection();
+      }
+    },
+  },
+  {
+    name: 'LTSCALE', aliases: ['LTS'], help: 'Global linetype scale: size of dashes and gaps in the whole drawing',
+    async run(app) {
+      const cur = app.doc.headerNum('$LTSCALE', 1) || 1;
+      const v = ((await app.getText(`Enter new linetype scale factor <${fmt(cur)}>`, String(cur))) ?? '').trim();
+      const n = Number(v);
+      if (!(n > 0)) return app.log('The scale factor must be a positive number.', 'warn');
+      app.editor.setLtScale(n);
+      app.log(`LTSCALE ${fmt(n)}. Regenerated.`);
+    },
+  },
+  {
+    name: 'VIEWRES', aliases: [], help: 'Smoothness of circles and arcs on screen (1–20000, default 1000)',
+    async run(app) {
+      const cur = getViewRes();
+      const v = Number(((await app.getText(`Enter circle zoom percent (1-20000) <${cur}>`, String(cur))) ?? '').trim());
+      if (!(v >= 1 && v <= 20000)) return app.log('Enter a value from 1 to 20000.', 'warn');
+      app.setViewRes(v);
+      app.log(`VIEWRES ${getViewRes()}: circles are drawn with ${Math.round((128 * getViewRes()) / 1000)} segments (8–2048).`);
+    },
+  },
+  {
+    name: 'CURSORSIZE', aliases: ['CROSSHAIR'], help: 'Crosshair length as a percentage of the drawing area (1–100; 100 = full screen)',
+    async run(app) {
+      const v = Number(((await app.getText(`Enter new value for CURSORSIZE (1-100) <${app.cursorSize}>`, String(app.cursorSize))) ?? '').trim());
+      if (!(v >= 1 && v <= 100)) return app.log('Enter a percentage from 1 to 100.', 'warn');
+      app.setCursorSize(v);
+    },
+  },
+  {
+    name: 'DIMTEDIT', aliases: ['DIMTED'], help: 'Put dimension labels back in the middle of their dimension line (and keep them there)',
+    async run(app) {
+      const recs = (await app.getSelection('Select dimensions')).filter((r) => r.type === 'DIMENSION');
+      if (!recs.length) return app.log('No dimensions selected.', 'warn');
+      app.editor.centreDimText(recs);
+      app.log(`${recs.length} dimension label(s) centred.`);
+    },
+  },
+  {
+    name: 'COLOR', aliases: ['COL', 'COLOUR'], help: 'Colour for new objects: an ACI number 1–255, ByLayer or ByBlock',
+    async run(app) {
+      const v = ((await app.getText('Enter default object colour [ByLayer/ByBlock/1-255]', aciName(app.currentColor))) ?? '').trim();
+      const n = /^bylayer$/i.test(v) ? 256 : /^byblock$/i.test(v) ? 0 : Number(v);
+      if (!(Number.isInteger(n) && n >= 0 && n <= 256)) return app.log('Enter ByLayer, ByBlock or a number from 1 to 255.', 'warn');
+      app.setCurrentColor(n);
+      app.log(`New objects: colour ${aciName(n)}.`);
+    },
+  },
+  {
+    name: 'LINETYPE', aliases: ['LT', 'CELTYPE'], help: 'Linetype for new objects (standard linetypes such as DASHED, HIDDEN, CENTER load automatically)',
+    async run(app) {
+      const v = ((await app.getText(`Enter linetype name [ByLayer/ByBlock/Continuous/${STANDARD_LINETYPES.map((d) => d.name).join('/')}]`, app.currentLinetype)) ?? '').trim();
+      if (!v) return;
+      if (/^by(layer|block)$/i.test(v)) return app.setCurrentLinetype(v.toUpperCase());
+      const name = app.editor.loadLinetype(v);
+      if (!name) return app.log(`Linetype "${v}" is not in this drawing or the standard set.`, 'warn');
+      app.setCurrentLinetype(name);
+      app.log(`New objects: linetype ${name}.`);
+    },
+  },
+  {
     name: 'HELP', aliases: ['?'], help: 'List commands',
     async run(app) {
       for (const c of COMMANDS) app.log(`${c.name.padEnd(10)} ${c.aliases.length ? '(' + c.aliases.join(', ') + ') ' : ''}— ${c.help}`);
@@ -712,8 +826,90 @@ const COMMANDS: CommandDef[] = [
 
 const fmtP = (p: number[]) => p.map((v) => fmt(v)).join(', ');
 
+/** Preview of a UCS's X and Y axes (labelled by their arrow heads) while its points are picked. */
+function axesPreview(app: App, u: Ucs): Prim3[] {
+  const L = 70 / app.view.s, a = 10 / app.view.s;
+  const at = (p: [number, number]) => u.toWcs(p);
+  const axis = (tip: [number, number], back: [number, number], side: [number, number]): Prim3 => ({
+    k: 'line', closed: false, style: previewStyle,
+    pts: [...at([0, 0]), ...at(tip), ...at([tip[0] - back[0] + side[0], tip[1] - back[1] + side[1]]), ...at(tip), ...at([tip[0] - back[0] - side[0], tip[1] - back[1] - side[1]])],
+  });
+  return [axis([L, 0], [a, 0], [0, a / 2]), axis([0, L], [0, a], [a / 2, 0])];
+}
+
+/** UCS OBject: line/polyline segment -> origin at the nearer end, X along it; arc/circle -> origin at the centre. */
+async function ucsFromObject(app: App) {
+  const kinds = ['LINE', 'LWPOLYLINE', 'ARC', 'CIRCLE'];
+  const sel = await app.getEntity('Select object to align UCS (line, polyline, arc or circle)', (r) => kinds.includes(r.type));
+  if (!sel) return;
+  const r = sel.rec, cur = app.ucs;
+  const pick = cur.toWcs(sel.p);
+  const d2 = (a: Vec3, b: Vec3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  let o: Vec3, xPt: Vec3, z = cur.z;
+  if (r.type === 'LINE' || r.type === 'LWPOLYLINE') {
+    let seg: [Vec3, Vec3];
+    if (r.type === 'LINE') seg = [r.point(10), r.point(11)];
+    else {
+      const n = norm(r.point(210, [0, 0, 1]));
+      const m = ocsToWcs(n);
+      const pts = vertices(r, 10).map((p) => apply(m, [p[0], p[1], r.num(38, 0)]));
+      if (r.num(70, 0) & 1) pts.push(pts[0]);
+      // the segment nearest the pick
+      let best = Infinity;
+      seg = [pts[0], pts[1] ?? pts[0]];
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const dd = segDist3(pick, pts[i], pts[i + 1]);
+        if (dd < best) [best, seg] = [dd, [pts[i], pts[i + 1]]];
+      }
+    }
+    [o, xPt] = d2(pick, seg[0]) <= d2(pick, seg[1]) ? seg : [seg[1], seg[0]];
+  } else {
+    const { center, radius, normal } = curveOf(r);
+    o = center;
+    z = normal;
+    if (r.type === 'ARC') {
+      const m = ocsToWcs(normal);
+      const ends = [50, 51].map((c) => apply(m, [r.point(10)[0] + radius * Math.cos(r.num(c, 0) * DEG), r.point(10)[1] + radius * Math.sin(r.num(c, 0) * DEG), r.point(10)[2]]));
+      xPt = d2(pick, ends[0]) <= d2(pick, ends[1]) ? ends[0] : ends[1];
+    } else xPt = pick;
+  }
+  const x = norm(sub3(xPt, o));
+  const y = cross(z, x);
+  if (Math.hypot(...x) < 1e-9 || Math.hypot(...y) < 1e-9) return app.log('Cannot align the UCS to that object here.', 'warn');
+  app.setUcs(new Ucs(o, x, norm(y)));
+  app.log(`UCS aligned to the ${r.type}: origin ${fmtP(o)} (WCS).`);
+}
+
+const segDist3 = (p: Vec3, a: Vec3, b: Vec3) => {
+  const ab = sub3(b, a), l2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - ab[0] * t, p[1] - a[1] - ab[1] * t, p[2] - a[2] - ab[2] * t);
+};
+
 // ---- dimension helpers ------------------------------------------------------------------------
 const W = (app: App, p: P2): Vec3 => app.ucs.toWcs(p);
+
+/** ACI colour as AutoCAD names it on the command line. */
+export const aciName = (n: number) => (n === 256 ? 'BYLAYER' : n === 0 ? 'BYBLOCK' : String(n));
+
+/** STRETCH preview: copies of the objects with the points inside the window moved from `base` to `p`. */
+function stretchPreview(app: App, recs: DxfRecord[], inside: (p: Vec3) => boolean, base: P2, p: P2): Prim3[] {
+  const d = app.ucs.dirToWcs([p[0] - base[0], p[1] - base[1], 0]);
+  const out: DxfRecord[] = [];
+  for (const r of recs.slice(0, 300)) {
+    const c = r.clone();
+    const dim = r.type === 'DIMENSION';
+    if (dim) c.set(2, '*PREVIEW'); // never touch the real dimension block
+    try {
+      if (stretchEntity(c, inside, d[0], d[1], app.doc) === 'none') continue;
+      if (dim) out.push(...(buildDimension(app.doc, c, dimStyleFor(app.doc, c))?.entities ?? []));
+      else out.push(c);
+    } catch {
+      /* skip */
+    }
+  }
+  return app.scene.previewPrims3(out);
+}
 const polar = (c: Vec3, r: number, deg: number): [number, number] => [c[0] + r * Math.cos(deg * DEG), c[1] + r * Math.sin(deg * DEG)];
 
 /** Centre (WCS), radius and normal of an ARC or CIRCLE. */
@@ -758,9 +954,22 @@ export function dimScaleFor(app: App): number | undefined {
 function dimSizing(app: App): Pick<DimSpec, 'scale' | 'textHeight' | 'dynamic' | 'overrides'> {
   const t = app.dimTextHeight;
   const scale = app.dimScale === 'auto' && t !== 'auto' ? undefined : dimScaleFor(app);
-  const overrides = Object.keys(app.dimOverrides).length ? app.dimOverrides : undefined;
+  const all = { ...labelOverrides(app), ...app.dimOverrides };
+  const overrides = Object.keys(all).length ? all : undefined;
   if (t === 'auto') return { scale, overrides };
   return typeof t === 'number' ? { scale, textHeight: t, overrides } : { scale, dynamic: t.dynamic, overrides };
+}
+
+/**
+ * New dimensions get their label aligned with the dimension line (DIMTIH/DIMTOH off) and kept in its
+ * middle (DIMTIX on), saved as DSTYLE overrides only where the current style differs.
+ */
+function labelOverrides(app: App): Record<string, number> {
+  if (!app.dimLabelCentred) return {};
+  const v = dimStyleFor(app.doc, new DxfRecord('DIMENSION', [])).v;
+  const out: Record<string, number> = {};
+  for (const [k, want] of Object.entries({ DIMTIH: 0, DIMTOH: 0, DIMTIX: 1 })) if ((Number(v[k]) || 0) !== want) out[k] = want;
+  return out;
 }
 
 /** Ask for dynamic label settings (ratio %, limits, rounding); defaults come from the drawing extent. */

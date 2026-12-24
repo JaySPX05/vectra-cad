@@ -19,6 +19,7 @@ const log = async () => (await page.locator('.cmd-log').innerText()).split('\n')
 const viewName = () => page.locator('select[title^="View direction"]').evaluate((s) => s.options[s.selectedIndex].text);
 
 await page.selectOption('.toolbar-select', 'house_3d.dxf');
+await page.click('.rtab[data-tab=view]'); // views and visual styles are on the View ribbon tab
 await page.waitForTimeout(800);
 console.log('opened in view:', await viewName(), '|', await log());
 await shot('00_house_saved_view');

@@ -41,7 +41,8 @@ await page.selectOption('.toolbar-select', 'ucs_dims.dxf');
 await page.waitForTimeout(700);
 await page.evaluate(() => { window.__app.snapOn = false; });
 // dynamic: 8 %, limits 1..12, rounded (via the menu entry)
-await page.locator('select[title="Measure & dimension"]').selectOption('DIMDYN');
+await page.click('.rtab[data-tab=annotate]');
+await page.click('[data-cmd=DIMDYN]');
 await page.waitForTimeout(80);
 await type('8', '1', '12', 'Yes');
 console.log('DIMDYN ->', (await page.locator('.cmd-log').innerText()).split('\n').slice(-1)[0]);

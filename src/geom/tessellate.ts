@@ -2,7 +2,15 @@ import type { Vec3 } from '../dxf/record';
 import { add, mulS } from './ocs';
 
 const TAU = Math.PI * 2;
-const SEGS_PER_CIRCLE = 128;
+let SEGS_PER_CIRCLE = 128;
+let viewRes = 1000;
+
+/** VIEWRES (1–20000, AutoCAD's default 1000 = 128 segments per full circle): smoothness of arcs and circles. */
+export function setViewRes(v: number): void {
+  viewRes = Math.min(20000, Math.max(1, Math.round(v)));
+  SEGS_PER_CIRCLE = Math.min(2048, Math.max(8, Math.round((128 * viewRes) / 1000)));
+}
+export const getViewRes = (): number => viewRes;
 
 function segCount(sweep: number): number {
   // the epsilon keeps counts stable when a sweep picks up float noise (e.g. after rotation)

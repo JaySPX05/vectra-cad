@@ -24,7 +24,7 @@ import { pickAci } from './panels';
 type Vals = Record<string, VarValue>;
 
 // ---- modal plumbing --------------------------------------------------------------------------
-function modal(title: string, body: HTMLElement, buttons: HTMLElement[], cls = ''): { back: HTMLElement; close: () => void } {
+export function modal(title: string, body: HTMLElement, buttons: HTMLElement[], cls = ''): { back: HTMLElement; close: () => void } {
   const back = h('div.modal-back');
   const box = h('div.modal' + cls, { role: 'dialog', 'aria-label': title },
     h('div.modal-title', title),
@@ -49,7 +49,7 @@ function modal(title: string, body: HTMLElement, buttons: HTMLElement[], cls = '
   return { back, close };
 }
 
-function btn(label: string, onclick: () => void, attrs: Record<string, string | boolean> = {}): HTMLButtonElement {
+export function btn(label: string, onclick: () => void, attrs: Record<string, string | boolean> = {}): HTMLButtonElement {
   return h('button.btn', { ...attrs, onclick: () => onclick() }, label) as HTMLButtonElement;
 }
 

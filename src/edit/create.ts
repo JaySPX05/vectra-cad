@@ -9,6 +9,7 @@ import { apply, applyDir, isDefaultExtrusion, wcsToOcs, DEG } from '../geom/ocs'
 export interface NewProps {
   layer: string;
   color?: number; // ACI; omitted = BYLAYER
+  linetype?: string; // omitted or 'BYLAYER' = by layer
 }
 
 type P2 = [number, number];
@@ -28,6 +29,7 @@ function make(doc: DxfDocument, type: string, subclass: string | null, body: Gro
     gs.push(group(100, 'AcDbEntity'));
   }
   gs.push(group(8, props.layer));
+  if (props.linetype && !/^bylayer$/i.test(props.linetype)) gs.push(group(6, props.linetype));
   if (props.color !== undefined && props.color !== 256) gs.push(group(62, props.color));
   if (modern && subclass) gs.push(group(100, subclass));
   gs.push(...body);

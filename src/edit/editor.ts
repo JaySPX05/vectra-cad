@@ -1,4 +1,8 @@
-import type { DxfRecord } from '../dxf/record';
+import type { DxfRecord, Vec3 } from '../dxf/record';
+import { stretchEntity } from './stretch';
+import { ensureLinetype } from '../model/linetypes';
+import { setHeaderGroups } from '../model/ucs';
+import { group } from '../dxf/groups';
 import type { DxfDocument } from '../model/database';
 import type { Scene } from '../render/scene';
 import { cloneEntity, ensureLayer } from './create';
@@ -145,6 +149,32 @@ export class Editor {
     });
   }
 
+  /** Give entities a linetype ('BYLAYER' removes group 6), loading a standard linetype first if needed. */
+  setLinetype(recs: DxfRecord[], name: string): boolean {
+    return this.run('Change linetype', (tx, dirty) => {
+      const stored = ensureLinetype(this.doc, name, tx);
+      if (!stored) return false;
+      for (const r of recs) {
+        tx.touch(r);
+        if (/^bylayer$/i.test(stored)) r.remove(6);
+        else r.set(6, stored);
+        dirty.add(r);
+      }
+      return true;
+    });
+  }
+
+  /** Load a standard linetype into the drawing (no-op if it is there). Returns its name, or null. */
+  loadLinetype(name: string): string | null {
+    if (this.doc.tableEntry('LTYPE', name)) return this.doc.tableEntry('LTYPE', name)!.str(2);
+    return this.styleTx('Load linetype', (tx) => ensureLinetype(this.doc, name, tx));
+  }
+
+  /** LTSCALE: the drawing's global linetype scale ($LTSCALE). */
+  setLtScale(v: number) {
+    this.styleTx('LTSCALE', (tx) => setHeaderGroups(this.doc, '$LTSCALE', [group(40, v)], tx));
+  }
+
   /** Raw edit of one group (inspector). `owner` is the top-level entity to regenerate. */
   setRawGroup(rec: DxfRecord, index: number, value: string, owner: DxfRecord | null) {
     this.run('Edit group', (tx, dirty) => {
@@ -168,6 +198,22 @@ export class Editor {
     return { skipped: [] };
   }
 
+  /** STRETCH: move the points of `recs` that are `inside` the crossing window by (dx, dy) WCS. */
+  stretch(recs: DxfRecord[], inside: (p: Vec3) => boolean, dx: number, dy: number): { moved: number; stretched: number } {
+    const n = { moved: 0, stretched: 0 };
+    this.run('Stretch', (tx, dirty) => {
+      for (const r of recs) {
+        this.touchEntity(tx, r);
+        const res = stretchEntity(r, inside, dx, dy, this.doc);
+        if (res === 'none') continue;
+        n[res]++;
+        if (res === 'stretched' && isDimension(r)) regenDimension(this.doc, r, tx);
+        dirty.add(r);
+      }
+    });
+    return n;
+  }
+
   /** Create a DIMENSION (entity + anonymous block) from definition points. */
   addDimension(spec: DimSpec, ucs: Ucs, props: NewProps): DxfRecord {
     return this.run('Dimension', (tx, dirty) => {
@@ -180,10 +226,28 @@ export class Editor {
 
   /** Set (null = clear) a DIMSTYLE override (e.g. DIMSCALE 40) on dimensions and regenerate them. */
   setDimOverride(recs: DxfRecord[], code: number, value: number | null) {
-    this.run('Dimension override', (tx, dirty) => {
+    this.setDimOverrides(recs, [[code, value]]);
+  }
+
+  /** Several DIMSTYLE overrides in one undo step. */
+  setDimOverrides(recs: DxfRecord[], values: [number, number | null][], label = 'Dimension override') {
+    this.run(label, (tx, dirty) => {
       for (const r of recs) {
         if (!isDimension(r)) continue;
-        setDimOverride(this.doc, r, code, value, tx);
+        for (const [code, value] of values) setDimOverride(this.doc, r, code, value, tx);
+        dirty.add(r);
+      }
+    });
+  }
+
+  /** DIMTEDIT Center: labels go back to the middle of the dimension line and stay there (DIMTIX). */
+  centreDimText(recs: DxfRecord[]) {
+    this.run('Centre dimension text', (tx, dirty) => {
+      for (const r of recs) {
+        if (!isDimension(r)) continue;
+        tx.touch(r);
+        r.set(70, r.num(70, 0) & ~128); // no longer placed by the user
+        setDimOverride(this.doc, r, DIMVAR.DIMTIX, 1, tx);
         dirty.add(r);
       }
     });

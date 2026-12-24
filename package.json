@@ -1,7 +1,7 @@
 {
   "name": "vectra-cad",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "samples": ".venv/Scripts/python -I scripts/gen_samples.py public/samples",
     "validate": ".venv/Scripts/python -I scripts/validate.py",
-    "check:browser": "node scripts/browser_check.mjs test-output/screens && node scripts/browser_edit_check.mjs test-output/screens && node scripts/browser_3d_check.mjs test-output/screens3d && node scripts/browser_dims_check.mjs test-output/screens_dims && node scripts/browser_fonts_check.mjs test-output/screens_fonts && node scripts/browser_dimtxt_check.mjs test-output/screens_dimtxt && node scripts/browser_dimmenu_check.mjs test-output/screens_dimmenu && node scripts/browser_dimdyn_check.mjs test-output/screens_dimdyn && node scripts/browser_dwg_check.mjs test-output/screens_dwg && node scripts/browser_panels_check.mjs test-output/screens_panels",
+    "check:browser": "node scripts/browser_check.mjs test-output/screens && node scripts/browser_edit_check.mjs test-output/screens && node scripts/browser_3d_check.mjs test-output/screens3d && node scripts/browser_dims_check.mjs test-output/screens_dims && node scripts/browser_fonts_check.mjs test-output/screens_fonts && node scripts/browser_dimtxt_check.mjs test-output/screens_dimtxt && node scripts/browser_dimmenu_check.mjs test-output/screens_dimmenu && node scripts/browser_dimdyn_check.mjs test-output/screens_dimdyn && node scripts/browser_dwg_check.mjs test-output/screens_dwg && node scripts/browser_panels_check.mjs test-output/screens_panels && node scripts/browser_features_check.mjs test-output/screens_features",
     "app": "vite build && electron .",
     "app:dev": "electron .",
     "dist:win": "vite build && electron-builder --win nsis --x64",
@@ -21,12 +21,12 @@
   "devDependencies": {
     "@mlightcad/libredwg-web": "0.8.1",
     "@types/node": "^22.15.30",
-    "electron": "44.5.1",
-    "electron-builder": "26.16.1",
+    "electron": "44.13.3",
+    "electron-builder": "26.18.1",
     "playwright-core": "^1.52.0",
     "typescript": "5.8.3",
-    "vite": "6.3.5",
-    "vitest": "3.2.4"
+    "vite": "6.4.6",
+    "vitest": "3.2.7"
   },
   "license": "GPL-3.0-or-later",
   "productName": "Vectra CAD",

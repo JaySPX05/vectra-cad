@@ -10,6 +10,10 @@ import { desktop } from './desktop';
 import { PRESET_VIEWS, sameDir } from './geom/view';
 import type { VisualStyle } from './render/canvas';
 import { Ucs, namedUcsList } from './model/ucs';
+import { buildRibbon, cmdButton, numberField, propertiesGroup, ribbonGroup } from './ui/ribbon';
+import { getViewRes } from './geom/tessellate';
+import { btn, modal } from './ui/dimstyle-dialog';
+import type { CloseChoice } from './ui/app';
 
 // Roman S mode (ROMANS command) is remembered per browser; on by default.
 try {
@@ -122,11 +126,6 @@ const themeT = toggle('◐', 'Dark / light background', () => app.dark, (v) => {
 
 const undoBtn = h('button.tbtn', { title: 'Undo (Ctrl+Z)', onclick: () => cmd.run('UNDO') }, '↶ Undo');
 const redoBtn = h('button.tbtn', { title: 'Redo (Ctrl+Y)', onclick: () => cmd.run('REDO') }, '↷ Redo');
-const tools: [string, string, string][] = [
-  ['LINE', 'Line', 'L'], ['PLINE', 'Polyline', 'PL'], ['CIRCLE', 'Circle', 'C'], ['ARC', 'Arc (3 points)', 'A'],
-  ['RECTANG', 'Rectangle', 'REC'], ['TEXT', 'Text', 'DT'], ['MOVE', 'Move', 'M'], ['COPY', 'Copy', 'CO'],
-  ['ROTATE', 'Rotate', 'RO'], ['SCALE', 'Scale', 'SC'], ['ERASE', 'Erase', 'E'],
-];
 // view presets, visual styles and orbit
 const viewSel = h('select.inp.toolbar-select', { title: 'View direction (VIEW)' },
   ...PRESET_VIEWS.map((v, i) => h('option', { value: String(i) }, v.name)),
@@ -154,6 +153,7 @@ const fillUcs = () => {
     h('option', { value: 'world' }, 'World'),
     h('option', { value: 'origin' }, 'Origin…'),
     h('option', { value: '3point' }, '3 Point…'),
+    h('option', { value: 'object' }, 'Object…'),
     h('option', { value: 'previous' }, 'Previous'),
     h('option', { value: 'view' }, 'Align to view'),
     ...named.map((u) => h('option', { value: 'named:' + u.name }, `Named: ${u.name}`)),
@@ -169,6 +169,7 @@ ucsSel.addEventListener('change', () => {
   else if (v === 'view') { const r = app.scene.rot; app.setUcs(new Ucs(app.ucs.origin, [r[0], r[1], r[2]], [r[4], r[5], r[6]])); }
   else if (v.startsWith('named:')) { const u = namedUcsList(app.doc).find((x) => x.name === v.slice(6)); if (u) app.setUcs(u); }
   else if (v === 'origin' || v === '3point') cmd.run('UCS'); // origin first; 3-point continues with X axis / plane points
+  else if (v === 'object') { cmd.run('UCS'); app.answer('OBject'); }
   else if (v === 'save') saveCurrentUcs(app);
   fillUcs();
 });
@@ -183,42 +184,85 @@ app.onView.push(() => {
   orbitBtn.classList.toggle('on', app.orbitMode);
 });
 
-// Measuring and dimensioning, grouped like AutoCAD's Annotate > Dimensions panel
-const DIM_MENU: [string, [string, string][]][] = [
-  ['Measure', [['DIST', 'Distance (DI)'], ['ID', 'Point coordinates (ID)']]],
-  ['Create dimension', [
-    ['DIMLINEAR', 'Linear (DLI)'], ['DIMALIGNED', 'Aligned (DAL)'], ['DIMRADIUS', 'Radius (DRA)'],
-    ['DIMDIAMETER', 'Diameter (DDI)'], ['DIMANGULAR', 'Angular (DAN)'], ['DIMORDINATE', 'Ordinate (DOR)'],
-  ]],
-  ['Edit', [['DIMEDIT', 'Label text… (DIMEDIT)']]],
-  ['Size & style', [['DIMTXT', 'Label height… (DIMTXT)'], ['DIMDYN', 'Dynamic label height… (DIMDYN)'], ['DIMSCALE', 'Scale… (DIMSCALE)'], ['DIMSTYLE', 'Style… (D)']]],
-];
-const dimSel = h('select.inp.toolbar-select', { title: 'Measure & dimension' },
-  h('option', { value: '' }, 'Measure / Dimension'),
-  ...DIM_MENU.map(([label, items]) => h('optgroup', { label }, ...items.map(([v, l]) => h('option', { value: v }, l))))) as HTMLSelectElement;
-dimSel.addEventListener('change', () => {
-  if (dimSel.value) cmd.run(dimSel.value);
-  dimSel.value = '';
-  dimSel.blur();
-});
+const B = (name: string, label: string, title: string) => cmdButton(cmd, name, label, title);
+const labelT = toggle('Aligned & centred', 'New dimensions: label follows the dimension line and stays in its middle', () => app.dimLabelCentred, (v) => app.setDimLabelCentred(v));
+const cursorF = numberField('Crosshair %', 'Crosshair length, % of the drawing area (CURSORSIZE, 1–100)', () => app.cursorSize, (v) => app.setCursorSize(v), 1, 100);
+const viewresF = numberField('VIEWRES', 'Smoothness of circles and arcs (VIEWRES, 1–20000)', () => getViewRes(), (v) => app.setViewRes(v), 1, 20000);
+app.onView.push(() => { cursorF.sync(); viewresF.sync(); });
+
+const ribbon = buildRibbon([
+  {
+    id: 'home', label: 'Home', groups: [
+      ribbonGroup('Draw', B('LINE', 'Line', 'Line (L)'), B('PLINE', 'Polyline', 'Polyline (PL)'), B('CIRCLE', 'Circle', 'Circle (C)'),
+        B('ARC', 'Arc', 'Arc through 3 points (A)'), B('RECTANG', 'Rectangle', 'Rectangle (REC)'), B('TEXT', 'Text', 'Single-line text (DT)')),
+      ribbonGroup('Modify', B('MOVE', 'Move', 'Move (M)'), B('COPY', 'Copy', 'Copy (CO)'), B('ROTATE', 'Rotate', 'Rotate (RO)'),
+        B('SCALE', 'Scale', 'Scale (SC)'), B('STRETCH', 'Stretch', 'Stretch: crossing window (S)'), B('ERASE', 'Erase', 'Erase (E)')),
+      propertiesGroup(app),
+    ],
+  },
+  {
+    id: 'annotate', label: 'Annotate', groups: [
+      ribbonGroup('Dimensions', B('DIMLINEAR', 'Linear', 'Linear dimension (DLI)'), B('DIMALIGNED', 'Aligned', 'Aligned dimension (DAL)'),
+        B('DIMRADIUS', 'Radius', 'Radius dimension (DRA)'), B('DIMDIAMETER', 'Diameter', 'Diameter dimension (DDI)'),
+        B('DIMANGULAR', 'Angular', 'Angular dimension (DAN)'), B('DIMORDINATE', 'Ordinate', 'Ordinate dimension (DOR)')),
+      ribbonGroup('Labels', labelT.el, B('DIMTEDIT', 'Centre text', 'Move labels of selected dimensions back to the middle (DIMTEDIT)'),
+        B('DIMEDIT', 'Edit text…', 'Change the label text (DIMEDIT)')),
+      ribbonGroup('Size & style', B('DIMTXT', 'Height…', 'Label height (DIMTXT)'), B('DIMDYN', 'Dynamic…', 'Dynamic label height (DIMDYN)'),
+        B('DIMSCALE', 'Scale…', 'Dimension scale (DIMSCALE)'), B('DIMSTYLE', 'Style…', 'Dimension Style Manager (D)')),
+      ribbonGroup('Measure', B('DIST', 'Distance', 'Distance between two points (DI)'), B('ID', 'Point', 'Coordinates of a point (ID)')),
+    ],
+  },
+  {
+    id: 'view', label: 'View', groups: [
+      ribbonGroup('Views', viewSel, styleSel, orbitBtn, h('button.tbtn', { title: 'Zoom extents (double-click wheel)', onclick: () => app.zoomExtents() }, 'Extents')),
+      ribbonGroup('Coordinates', ucsSel, B('UCSICON', 'UCS icon…', 'UCS icon: on, off, at origin (UCSICON)')),
+      ribbonGroup('Display', cursorF.el, viewresF.el),
+      ribbonGroup('Panels', leftT.el, propsT.el),
+    ],
+  },
+]);
 
 const toolbar = h('header.toolbar',
-  h('span.brand', 'Vectra', h('b', 'CAD')),
-  h('button.tbtn', { title: 'New drawing', onclick: () => app.newDocument() }, 'New'),
-  h('button.tbtn', { title: 'Open a DXF or DWG drawing (Ctrl+O)', onclick: () => openDialog() }, 'Open'),
-  h('button.tbtn.primary', { title: desktop ? 'Save (Ctrl+S)' : 'Save as DXF (Ctrl+S)', onclick: () => app.save() }, desktop ? 'Save' : 'Save DXF'),
-  desktop ? h('button.tbtn', { title: 'Save As (Ctrl+Shift+S)', onclick: () => app.save(true) }, 'Save As…') : null,
-  sampleSel,
-  h('span.sep'), undoBtn, redoBtn,
-  h('span.sep'),
-  ...tools.map(([c, label, alias]) => h('button.tbtn.tool', { title: `${label} (${alias})`, onclick: () => cmd.run(c) }, label)),
-  dimSel,
-  h('span.grow'),
-  ucsSel, viewSel, styleSel, orbitBtn,
-  h('button.tbtn', { title: 'Zoom extents (double-click wheel)', onclick: () => app.zoomExtents() }, 'Extents'),
-  h('span.sep'), leftT.el, propsT.el,
-  fileInput,
+  h('div.qbar',
+    h('span.brand', 'Vectra', h('b', 'CAD')),
+    h('button.tbtn', { title: 'New drawing in a new tab (Ctrl+N)', onclick: () => app.newDocument() }, 'New'),
+    h('button.tbtn', { title: 'Open a DXF or DWG drawing in a new tab (Ctrl+O)', onclick: () => openDialog() }, 'Open'),
+    h('button.tbtn.primary', { title: desktop ? 'Save (Ctrl+S)' : 'Save as DXF (Ctrl+S)', onclick: () => app.save() }, desktop ? 'Save' : 'Save DXF'),
+    desktop ? h('button.tbtn', { title: 'Save As (Ctrl+Shift+S)', onclick: () => app.save(true) }, 'Save As…') : null,
+    sampleSel,
+    h('span.sep'), undoBtn, redoBtn,
+    h('span.sep'), ribbon.strip,
+    fileInput,
+  ),
+  ribbon.body,
 );
+
+// ---- drawing tabs (one per open drawing) ----------------------------------------------------------
+const docTabs = h('div.doctabs', { role: 'tablist', 'aria-label': 'Open drawings' });
+function renderDocTabs() {
+  docTabs.replaceChildren(
+    ...app.tabList.map((t, i) => {
+      const tab = h('div.doctab' + (i === app.activeTab ? '.active' : ''), { role: 'tab', title: t.path ?? t.name, 'aria-selected': String(i === app.activeTab) },
+        h('span.doctab-name', t.name), t.dirty ? h('span.doctab-dirty', { title: 'Modified' }, '•') : null,
+        h('button.doctab-x', { title: 'Close (Ctrl+W)', 'aria-label': `Close ${t.name}`, onclick: (e: Event) => { e.stopPropagation(); void app.closeTab(i); } }, '×'));
+      tab.addEventListener('click', () => app.switchTab(i));
+      tab.addEventListener('auxclick', (e) => { if ((e as MouseEvent).button === 1) void app.closeTab(i); });
+      return tab;
+    }),
+    h('button.doctab-new', { title: 'New drawing (Ctrl+N)', 'aria-label': 'New drawing', onclick: () => app.newDocument() }, '+'),
+  );
+}
+app.onDocument.push(renderDocTabs);
+
+/** Save / Don't Save / Cancel when a modified drawing is closed. */
+app.confirmClose = (name) => new Promise((resolve) => {
+  const done = (v: CloseChoice) => { m.close(); resolve(v); };
+  const m = modal('Vectra CAD', h('div.modal-body', h('p', `Save changes to ${name}?`)), [
+    btn('Save', () => done('save'), { 'data-ok': true }),
+    btn("Don't Save", () => done('discard')),
+    btn('Cancel', () => done('cancel'), { 'data-cancel': true }),
+  ], '.small');
+});
 
 // ---- side panels ---------------------------------------------------------------------------------------
 const panel = (title: string, body: HTMLElement, cls = '', action?: HTMLElement) =>
@@ -229,7 +273,7 @@ const left = h('aside.side.left',
 const propsEl = panel('Properties', props.el, '.props.floating',
   h('button.icon.panel-x', { title: 'Close (opens again on the next selection)', onclick: () => { propsPinned = false; propsClosed = true; syncPanels(); } }, '×'));
 viewportWrap.append(propsEl);
-const workspace = h('main.workspace', left, h('div.center', viewportWrap, cmd.el));
+const workspace = h('main.workspace', left, h('div.center', docTabs, viewportWrap, cmd.el));
 
 function syncPanels() {
   workspace.classList.toggle('left-hidden', !leftOpen);
@@ -265,7 +309,8 @@ const updateStatus = () => {
   undoBtn.toggleAttribute('disabled', !app.editor.history.canUndo);
   redoBtn.toggleAttribute('disabled', !app.editor.history.canRedo);
   document.title = `${app.filePath ?? app.fileName}${app.dirtyFile ? ' •' : ''} — Vectra CAD`;
-  desktop?.setDocState(app.dirtyFile, document.title);
+  const others = app.tabList.filter((t, i) => i !== app.activeTab && t.dirty).length;
+  desktop?.setDocState(app.anyDirty, others ? `${document.title} (+${others} more modified)` : document.title);
 };
 app.onDocument.push(updateStatus);
 app.onSelection.push(updateStatus);
@@ -352,6 +397,9 @@ window.addEventListener('keydown', (e) => {
   if (mod && (k.toLowerCase() === 'y' || (e.shiftKey && k.toLowerCase() === 'z'))) { e.preventDefault(); cmd.run('REDO'); return; }
   if (mod && k.toLowerCase() === 's') { e.preventDefault(); app.save(e.shiftKey); return; }
   if (mod && k.toLowerCase() === 'o') { e.preventDefault(); openDialog(); return; }
+  if (mod && k.toLowerCase() === 'n') { e.preventDefault(); app.newDocument(); return; }
+  if (mod && k.toLowerCase() === 'w') { e.preventDefault(); void app.closeTab(); return; }
+  if (mod && k === 'Tab') { e.preventDefault(); const n = app.tabList.length; app.switchTab((app.activeTab + (e.shiftKey ? n - 1 : 1)) % n); return; }
   if (mod && k.toLowerCase() === 'a') { e.preventDefault(); cmd.run('SELECTALL'); return; }
   if (mod && k === '1') { e.preventDefault(); propsT.el.click(); return; }
   if (mod && k === '2') { e.preventDefault(); leftT.el.click(); return; }
@@ -392,7 +440,9 @@ if (desktop) {
       case 'open': return openDialog();
       case 'save': return void app.save();
       case 'saveAs': return void app.save(true);
-      case 'saveThenClose': if (await app.save()) desktop!.closeConfirmed(); return;
+      case 'saveThenClose': if (await app.saveAll()) desktop!.closeConfirmed(); return;
+      case 'new': return app.newDocument();
+      case 'closeTab': return void app.closeTab();
       case 'undo': return cmd.run('UNDO');
       case 'redo': return cmd.run('REDO');
       case 'selectAll': return cmd.run('SELECTALL');

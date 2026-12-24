@@ -35,11 +35,44 @@ body {
 #app { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
 
 /* toolbar */
-.toolbar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px;
-  background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap;
+.toolbar { background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.qbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 8px 0; }
+.qbar > * { flex-shrink: 0; }
+
+/* ribbon: tabs of labelled groups */
+.rtabs { display: flex; gap: 2px; align-self: flex-end; margin-left: 6px; }
+.rtab {
+  background: transparent; color: var(--dim); border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0;
+  padding: 5px 14px 6px; font: inherit; cursor: pointer;
 }
-.toolbar > * { flex-shrink: 0; }
+.rtab:hover { color: var(--text); }
+.rtab.active { color: var(--text); background: var(--panel-2); border-color: var(--line); }
+.ribbon { background: var(--panel-2); border-top: 1px solid var(--line); }
+.rpane { display: flex; flex-wrap: wrap; align-items: stretch; padding: 5px 6px 3px; gap: 0; min-height: 80px; } /* same height on every tab: the drawing doesn't jump */
+.rpane[hidden] { display: none; }
+.rgroup { display: flex; flex-direction: column; padding: 0 8px; border-right: 1px solid var(--line); }
+.rgroup:last-child { border-right: 0; }
+.rgroup-body { display: flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 4px; flex: 1; max-width: 460px; }
+.rgroup.props .rgroup-body { display: grid; grid-template-columns: auto auto; justify-items: end; column-gap: 10px; }
+.rgroup-label { font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--dim); text-align: center; padding-top: 3px; }
+.rfield { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--dim); }
+.rfield .inp { width: auto; max-width: 150px; }
+.rfield .rnum { width: 58px; }
+.rprop { min-width: 110px; padding: 3px 6px; }
+
+/* drawing tabs */
+.doctabs { display: flex; align-items: flex-end; gap: 2px; padding: 4px 6px 0; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
+.doctab {
+  display: flex; align-items: center; gap: 4px; max-width: 220px; padding: 4px 6px 4px 10px; border: 1px solid var(--line);
+  border-bottom: 0; border-radius: 6px 6px 0 0; background: var(--panel-2); color: var(--dim); cursor: pointer; font-size: 12px;
+}
+.doctab:hover { color: var(--text); }
+.doctab.active { background: var(--bg); color: var(--text); border-color: var(--accent); }
+.doctab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doctab-dirty { color: var(--warn); }
+.doctab-x, .doctab-new { background: transparent; border: 0; color: var(--dim); cursor: pointer; font: inherit; line-height: 1; border-radius: 4px; padding: 1px 4px; }
+.doctab-x:hover, .doctab-new:hover { color: var(--text); background: var(--line); }
+.doctab-new { font-size: 16px; padding: 2px 8px 4px; }
 .brand { font-weight: 600; letter-spacing: 0.5px; margin-right: 8px; color: var(--dim); }
 .brand b { color: var(--accent); margin-left: 1px; }
 .tbtn {

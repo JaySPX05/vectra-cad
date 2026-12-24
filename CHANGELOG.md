@@ -4,6 +4,44 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.3.0 — ribbon, drawing tabs, STRETCH
+
+**Workspace**
+- **Ribbon tabs.** The toolbar is now grouped into **Home** (Draw, Modify, Properties), **Annotate** (Dimensions,
+  Labels, Size & style, Measure) and **View** (Views, Coordinates, Display, Panels). The last tab used is remembered.
+- **A tab for every drawing.** New, Open and drawings double-clicked in Explorer open in their own tab, with their own
+  view, selection, UCS and undo. `•` marks a modified drawing; `×`, middle-click or **Ctrl+W** closes it and asks to
+  save first. **Ctrl+N** opens a new drawing, **Ctrl+Tab** switches. Closing the app saves every modified drawing you choose to keep.
+
+**Commands**
+- `STRETCH` (S): crossing window, base point, second point. Points inside move; objects fully inside move whole;
+  dimensions re-measure.
+- `LTSCALE` (LTS): global linetype scale, also on Home → Properties.
+- `VIEWRES`: smoothness of circles and arcs (default 1000), also on View → Display.
+- `CURSORSIZE`: crosshair length in % of the drawing area (default 5, 100 = full screen), also on View → Display.
+- `COLOR` and `LINETYPE`: colour and linetype for new objects.
+- `DIMTEDIT` (Annotate → Centre text): move dimension labels back to the middle of their line.
+- `UCS` previews the new X and Y axes while you pick its points, and has a new **OBject** option (align to a line,
+  polyline segment, arc or circle), also in the UCS menu.
+
+**Dimensions**
+- New dimensions keep their label **aligned with the dimension line** and **centred on it**, whatever the drawing's
+  style says. Radius and diameter labels are centred on their line instead of following the click. The Annotate tab's
+  **Aligned & centred** toggle switches this off.
+- Properties → **Label direction** (aligned / horizontal) and **Centre on line** for existing dimensions.
+
+**Properties**
+- Home → Properties shows and changes the **colour** and **linetype** (and layer) of the selection, or sets them for new
+  objects when nothing is selected. Standard linetypes (DASHED, HIDDEN, CENTER, PHANTOM…) load when picked.
+
+**Fixes**
+- Dragging a dimension with MOVE, COPY, ROTATE or SCALE no longer shifts its saved graphics during the preview (the
+  label and lines could end up far from the dimension in the saved file).
+
+**Security updates**
+- Electron 44.13.3 (blocks compromised eMudhra certificates), Vite 6.4.6, Vitest 3.2.7, electron-builder 26.18.1, and
+  patched cross-spawn, fast-uri and tar for the build tools.
+
 ## 0.2.1 — trademark notice
 
 - **Help → About** now states that AutoCAD and DWG are trademarks of Autodesk, Inc. and that Vectra CAD is not

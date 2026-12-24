@@ -16,6 +16,12 @@ import { gripsFor, applyGrip, type Grip } from '../edit/grips';
 import { similarity, transformEntity } from '../edit/transform';
 import { desktop } from '../desktop';
 import { findSnap, type SnapPoint } from './snap';
+import { EMPTY_DXF } from '../model/template';
+export { EMPTY_DXF };
+import { getViewRes, setViewRes } from '../geom/tessellate';
+
+// VIEWRES is a preference of this computer, like AutoCAD's
+setViewRes(prefNum('vectra.viewres', 1000, 1, 20000));
 import { h } from './dom';
 
 export type P2 = [number, number];
@@ -60,6 +66,26 @@ export type Prompt = PointPrompt | TextPrompt | SelectPrompt | EntityPrompt;
 
 const UNITS: Record<number, string> = { 0: 'unitless', 1: 'in', 2: 'ft', 3: 'mi', 4: 'mm', 5: 'cm', 6: 'm', 7: 'km', 14: 'dm' };
 
+/** App fields that belong to one open drawing; each drawing tab keeps its own copy. */
+const TAB_FIELDS = [
+  'doc', 'scene', 'editor', 'view', 'fileName', 'filePath', 'dirtyFile', 'selection', 'inspected', 'currentLayer',
+  'currentColor', 'currentLinetype', 'ucs', 'ucsHistory', 'viewDirection', 'visualStyle', 'dimOverrides', 'autoFit', 'lastPoint',
+] as const;
+type TabState = Record<(typeof TAB_FIELDS)[number], unknown>;
+
+/** Answer to "save changes?" when a modified drawing is closed. */
+export type CloseChoice = 'save' | 'discard' | 'cancel';
+
+/** Read a number preference; falls back when storage is blocked or the value is bad. */
+function prefNum(key: string, def: number, min: number, max: number): number {
+  try {
+    const v = Number(localStorage.getItem(key));
+    return localStorage.getItem(key) !== null && v >= min && v <= max ? v : def;
+  } catch {
+    return def;
+  }
+}
+
 /**
  * Application controller: owns the document, scene, editor and view, and implements
  * the interactive viewport (pan/zoom, picking, selection, grips, snaps, prompts).
@@ -80,6 +106,19 @@ export class App {
   snapOn = true;
   orthoOn = false;
   currentLayer = '0';
+  /** Colour (ACI, 256 = ByLayer) and linetype ('BYLAYER' or a name) for new objects, like CECOLOR / CELTYPE. */
+  currentColor = 256;
+  currentLinetype = 'BYLAYER';
+  /** New dimensions: label aligned with the dimension line and centred on it (DIMTIH/DIMTOH 0, DIMTIX 1). Remembered. */
+  dimLabelCentred = prefNum('vectra.dimLabelCentred', 1, 0, 1) === 1;
+  /** CURSORSIZE: crosshair length in % of the drawing area (100 = full screen). Remembered. */
+  cursorSize = prefNum('vectra.cursorSize', 5, 1, 100);
+  /** Open drawings (document tabs). The active tab's state lives in this object's own fields. */
+  private tabs: TabState[] = [];
+  activeTab = 0;
+  private drawingCount = 0;
+  /** Ask whether to save a modified drawing that is being closed (set by the page). */
+  confirmClose: (name: string) => Promise<CloseChoice> = async () => 'discard';
   prompt: Prompt | null = null;
   /** Cursor in world XY (on the plane Z = 0, or the hot grip's plane). */
   cursor: P2 = [0, 0];
@@ -145,6 +184,8 @@ export class App {
     const doc = parseDxf(bytes);
     prepare?.(doc);
     const t1 = performance.now();
+    // a new tab, unless the current one is an untouched new drawing (it is replaced, like AutoCAD)
+    if (!this.isPristine) this.openTab();
     this.setDocument(doc, name);
     const t2 = performance.now();
     this.applyRomans();
@@ -204,9 +245,121 @@ export class App {
     }
   }
 
+  /** A new drawing in its own tab (Drawing1.dxf, Drawing2.dxf, ...). */
   newDocument(): void {
+    if (this.doc) this.openTab();
     // A minimal R2018 template, parsed like any other file.
-    this.load(EMPTY_DXF, 'untitled.dxf');
+    this.load(EMPTY_DXF, `Drawing${++this.drawingCount}.dxf`);
+  }
+
+  // ---- document tabs ------------------------------------------------------------------------
+  /** True for a new drawing nobody has drawn in yet (opening a file replaces it). */
+  private get isPristine(): boolean {
+    return !this.doc || (!this.filePath && !this.dirtyFile && this.doc.entities.length === 0 && /^Drawing\d+\.dxf$/.test(this.fileName));
+  }
+
+  private stash(): TabState {
+    const s = {} as TabState;
+    for (const k of TAB_FIELDS) s[k] = (this as unknown as TabState)[k];
+    return s;
+  }
+
+  private restore(s: TabState): void {
+    const { w, h } = this.view;
+    for (const k of TAB_FIELDS) (this as unknown as TabState)[k] = s[k];
+    this.view = { ...this.view, w, h }; // the window may have been resized meanwhile
+  }
+
+  /** Leave the active drawing as it is and make room for a new one at the end of the tab bar. */
+  private openTab(): void {
+    if (!this.doc) return;
+    this.cancelPrompt();
+    this.hotGrip = null;
+    this.tabs[this.activeTab] = this.stash();
+    this.activeTab = this.tabs.length;
+    this.tabs.push({} as TabState);
+    // fresh containers: the stashed tab keeps its own
+    this.selection = new Set();
+    this.ucsHistory = [];
+    this.visualStyle = 'wireframe';
+    this.currentColor = 256;
+    this.currentLinetype = 'BYLAYER';
+    this.lastPoint = null;
+    this.unsetDoc(); // the next setDocument fills the new tab
+  }
+
+  private unsetDoc(): void {
+    (this as unknown as { doc: DxfDocument | undefined }).doc = undefined;
+  }
+
+  /** Name and modified flag of every open drawing, in tab order. */
+  get tabList(): { name: string; path: string | null; dirty: boolean }[] {
+    if (!this.doc) return [];
+    const n = Math.max(1, this.tabs.length);
+    return Array.from({ length: n }, (_, i) => {
+      const s = i === this.activeTab ? (this as unknown as TabState) : this.tabs[i];
+      return { name: s.fileName as string, path: s.filePath as string | null, dirty: !!s.dirtyFile };
+    });
+  }
+
+  get anyDirty(): boolean {
+    return this.tabList.some((t) => t.dirty);
+  }
+
+  /** Make another open drawing the active one. */
+  switchTab(i: number): void {
+    if (i === this.activeTab || i < 0 || i >= this.tabs.length) return;
+    this.cancelPrompt();
+    this.hotGrip = null;
+    this.box = null;
+    this.tabs[this.activeTab] = this.stash();
+    this.activeTab = i;
+    this.restore(this.tabs[i]);
+    this.hover = null;
+    this.snap = null;
+    this.emit(this.onView);
+    this.emit(this.onDocument);
+    this.emit(this.onSelection);
+    this.redraw();
+  }
+
+  /** Close a drawing, asking to save it first if it was modified. Resolves false if cancelled. */
+  async closeTab(i = this.activeTab): Promise<boolean> {
+    if (i < 0 || i >= Math.max(1, this.tabs.length)) return false;
+    const back = this.activeTab; // closing a background tab returns to the drawing you were on
+    this.switchTab(i);
+    if (this.dirtyFile) {
+      const choice = await this.confirmClose(this.fileName);
+      if (choice === 'cancel' || (choice === 'save' && !(await this.save()))) return false;
+    }
+    if (this.tabs.length <= 1) {
+      // closing the last drawing leaves a new empty one, so there is always a drawing
+      this.tabs = [];
+      this.activeTab = 0;
+      this.unsetDoc();
+      this.newDocument();
+      return true;
+    }
+    this.tabs.splice(i, 1);
+    this.activeTab = back === i ? Math.min(i, this.tabs.length - 1) : back > i ? back - 1 : back;
+    this.restore(this.tabs[this.activeTab]);
+    this.hover = null;
+    this.emit(this.onView);
+    this.emit(this.onDocument);
+    this.emit(this.onSelection);
+    this.redraw();
+    return true;
+  }
+
+  /** Save every modified drawing (closing the app). Resolves false if one was cancelled. */
+  async saveAll(): Promise<boolean> {
+    for (let i = 0; i < Math.max(1, this.tabs.length); i++) {
+      const dirty = i === this.activeTab ? this.dirtyFile : !!this.tabs[i]?.dirtyFile;
+      if (!dirty) continue;
+      this.switchTab(i);
+      if (!(await this.save())) return false;
+    }
+    return true;
   }
 
   /**
@@ -287,6 +440,40 @@ export class App {
     else this.autoFit = false;
     this.emit(this.onView);
     this.redraw();
+  }
+
+  /** VIEWRES (remembered): regenerates every drawing's curves. */
+  setViewRes(v: number): void {
+    setViewRes(v);
+    try { localStorage.setItem('vectra.viewres', String(getViewRes())); } catch { /* not remembered */ }
+    this.scene.rebuildAll();
+    for (const t of this.tabs) if (t.scene && t.scene !== this.scene) (t.scene as Scene).rebuildAll();
+    this.redraw();
+  }
+
+  /** CURSORSIZE (remembered). */
+  setCursorSize(v: number): void {
+    this.cursorSize = Math.min(100, Math.max(1, Math.round(v)));
+    try { localStorage.setItem('vectra.cursorSize', String(this.cursorSize)); } catch { /* not remembered */ }
+    this.emit(this.onView);
+    this.redraw();
+  }
+
+  /** Colour (ACI; 256 ByLayer, 0 ByBlock) for new objects. */
+  setCurrentColor(aci: number): void {
+    this.currentColor = aci;
+    this.emit(this.onDocument);
+  }
+
+  /** Linetype for new objects ('BYLAYER', 'BYBLOCK' or a loaded name). */
+  setCurrentLinetype(name: string): void {
+    this.currentLinetype = name;
+    this.emit(this.onDocument);
+  }
+
+  setDimLabelCentred(v: boolean): void {
+    this.dimLabelCentred = v;
+    try { localStorage.setItem('vectra.dimLabelCentred', v ? '1' : '0'); } catch { /* not remembered */ }
   }
 
   /** Make `u` the current UCS (undoable, saved in the drawing). */
@@ -464,7 +651,8 @@ export class App {
     ctx.lineWidth = 1;
     ctx.setLineDash([]);
     ctx.beginPath();
-    const r = this.prompt?.kind === 'point' || this.hotGrip ? 40 : 14;
+    // CURSORSIZE: total length as % of the drawing area, like AutoCAD (100 = across the whole view)
+    const r = Math.max(6, (this.cursorSize / 100) * Math.max(this.view.w, this.view.h) / 2);
     ctx.moveTo(x - r, y + 0.5); ctx.lineTo(x + r, y + 0.5);
     ctx.moveTo(x + 0.5, y - r); ctx.lineTo(x + 0.5, y + r);
     if (!(this.prompt?.kind === 'point')) ctx.strokeRect(x - 4.5, y - 4.5, 9, 9);
@@ -852,48 +1040,3 @@ export class App {
     this.clearSelection();
   }
 }
-
-/** A minimal AutoCAD 2018 drawing (layer 0, Standard styles, model/paper space). */
-export const EMPTY_DXF = [
-  '0', 'SECTION', '2', 'HEADER', '9', '$ACADVER', '1', 'AC1032', '9', '$HANDSEED', '5', '100',
-  '9', '$INSUNITS', '70', '4', '9', '$LTSCALE', '40', '1.0', '9', '$CLAYER', '8', '0', '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'TABLES',
-  '0', 'TABLE', '2', 'VPORT', '5', '8', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'LTYPE', '5', '5', '330', '0', '100', 'AcDbSymbolTable', '70', '3',
-  '0', 'LTYPE', '5', '14', '330', '5', '100', 'AcDbSymbolTableRecord', '100', 'AcDbLinetypeTableRecord', '2', 'ByBlock', '70', '0', '3', '', '72', '65', '73', '0', '40', '0.0',
-  '0', 'LTYPE', '5', '15', '330', '5', '100', 'AcDbSymbolTableRecord', '100', 'AcDbLinetypeTableRecord', '2', 'ByLayer', '70', '0', '3', '', '72', '65', '73', '0', '40', '0.0',
-  '0', 'LTYPE', '5', '16', '330', '5', '100', 'AcDbSymbolTableRecord', '100', 'AcDbLinetypeTableRecord', '2', 'Continuous', '70', '0', '3', 'Solid line', '72', '65', '73', '0', '40', '0.0',
-  '0', 'LTYPE', '5', '17', '330', '5', '100', 'AcDbSymbolTableRecord', '100', 'AcDbLinetypeTableRecord', '2', 'DASHED', '70', '0', '3', '__ __ __', '72', '65', '73', '2', '40', '0.75', '49', '0.5', '74', '0', '49', '-0.25', '74', '0',
-  '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'LAYER', '5', '2', '330', '0', '100', 'AcDbSymbolTable', '70', '1',
-  '0', 'LAYER', '5', '10', '330', '2', '100', 'AcDbSymbolTableRecord', '100', 'AcDbLayerTableRecord', '2', '0', '70', '0', '62', '7', '6', 'Continuous', '370', '-3', '390', 'F',
-  '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'STYLE', '5', '3', '330', '0', '100', 'AcDbSymbolTable', '70', '1',
-  '0', 'STYLE', '5', '11', '330', '3', '100', 'AcDbSymbolTableRecord', '100', 'AcDbTextStyleTableRecord', '2', 'Standard', '70', '0', '40', '0.0', '41', '1.0', '50', '0.0', '71', '0', '42', '2.5', '3', 'txt', '4', '',
-  '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'VIEW', '5', '6', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'UCS', '5', '7', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'APPID', '5', '9', '330', '0', '100', 'AcDbSymbolTable', '70', '1',
-  '0', 'APPID', '5', '12', '330', '9', '100', 'AcDbSymbolTableRecord', '100', 'AcDbRegAppTableRecord', '2', 'ACAD', '70', '0',
-  '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'DIMSTYLE', '5', 'A', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '100', 'AcDbDimStyleTable', '71', '0', '0', 'ENDTAB',
-  '0', 'TABLE', '2', 'BLOCK_RECORD', '5', '1', '330', '0', '100', 'AcDbSymbolTable', '70', '2',
-  '0', 'BLOCK_RECORD', '5', '1F', '330', '1', '100', 'AcDbSymbolTableRecord', '100', 'AcDbBlockTableRecord', '2', '*Model_Space', '340', '22',
-  '0', 'BLOCK_RECORD', '5', '1B', '330', '1', '100', 'AcDbSymbolTableRecord', '100', 'AcDbBlockTableRecord', '2', '*Paper_Space', '340', '1E',
-  '0', 'ENDTAB', '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'BLOCKS',
-  '0', 'BLOCK', '5', '20', '330', '1F', '100', 'AcDbEntity', '8', '0', '100', 'AcDbBlockBegin', '2', '*Model_Space', '70', '0', '10', '0.0', '20', '0.0', '30', '0.0', '3', '*Model_Space', '1', '',
-  '0', 'ENDBLK', '5', '21', '330', '1F', '100', 'AcDbEntity', '8', '0', '100', 'AcDbBlockEnd',
-  '0', 'BLOCK', '5', '1C', '330', '1B', '100', 'AcDbEntity', '67', '1', '8', '0', '100', 'AcDbBlockBegin', '2', '*Paper_Space', '70', '0', '10', '0.0', '20', '0.0', '30', '0.0', '3', '*Paper_Space', '1', '',
-  '0', 'ENDBLK', '5', '1D', '330', '1B', '100', 'AcDbEntity', '67', '1', '8', '0', '100', 'AcDbBlockEnd',
-  '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'ENTITIES', '0', 'ENDSEC',
-  '0', 'SECTION', '2', 'OBJECTS',
-  '0', 'DICTIONARY', '5', 'C', '330', '0', '100', 'AcDbDictionary', '281', '1', '3', 'ACAD_GROUP', '350', 'D', '3', 'ACAD_LAYOUT', '350', '1A',
-  '0', 'DICTIONARY', '5', 'D', '330', 'C', '100', 'AcDbDictionary', '281', '1',
-  '0', 'DICTIONARY', '5', '1A', '330', 'C', '100', 'AcDbDictionary', '281', '1', '3', 'Model', '350', '22', '3', 'Layout1', '350', '1E',
-  '0', 'LAYOUT', '5', '22', '330', '1A', '100', 'AcDbPlotSettings', '1', '', '4', '', '6', '', '40', '0.0', '41', '0.0', '42', '0.0', '43', '0.0', '44', '0.0', '45', '0.0', '46', '0.0', '47', '0.0', '48', '0.0', '49', '0.0', '140', '0.0', '141', '0.0', '142', '1.0', '143', '1.0', '70', '1712', '72', '0', '73', '0', '74', '0', '7', '', '75', '0', '147', '1.0', '148', '0.0', '149', '0.0', '100', 'AcDbLayout', '1', 'Model', '70', '1', '71', '0', '10', '0.0', '20', '0.0', '11', '420.0', '21', '297.0', '12', '0.0', '22', '0.0', '32', '0.0', '14', '0.0', '24', '0.0', '34', '0.0', '15', '0.0', '25', '0.0', '35', '0.0', '146', '0.0', '13', '0.0', '23', '0.0', '33', '0.0', '16', '1.0', '26', '0.0', '36', '0.0', '17', '0.0', '27', '1.0', '37', '0.0', '76', '0', '330', '1F',
-  '0', 'LAYOUT', '5', '1E', '330', '1A', '100', 'AcDbPlotSettings', '1', '', '4', '', '6', '', '40', '0.0', '41', '0.0', '42', '0.0', '43', '0.0', '44', '0.0', '45', '0.0', '46', '0.0', '47', '0.0', '48', '0.0', '49', '0.0', '140', '0.0', '141', '0.0', '142', '1.0', '143', '1.0', '70', '688', '72', '0', '73', '0', '74', '0', '7', '', '75', '0', '147', '1.0', '148', '0.0', '149', '0.0', '100', 'AcDbLayout', '1', 'Layout1', '70', '1', '71', '1', '10', '0.0', '20', '0.0', '11', '420.0', '21', '297.0', '12', '0.0', '22', '0.0', '32', '0.0', '14', '0.0', '24', '0.0', '34', '0.0', '15', '0.0', '25', '0.0', '35', '0.0', '146', '0.0', '13', '0.0', '23', '0.0', '33', '0.0', '16', '1.0', '26', '0.0', '36', '0.0', '17', '0.0', '27', '1.0', '37', '0.0', '76', '0', '330', '1B',
-  '0', 'ACDBPLACEHOLDER', '5', 'F', '330', 'C',
-  '0', 'ENDSEC', '0', 'EOF',
-].join('\n');

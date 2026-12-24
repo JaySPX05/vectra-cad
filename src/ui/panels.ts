@@ -57,7 +57,7 @@ function colorSwatch(_rec: DxfRecord | null, aci: number, trueColor?: number) {
   return h('span.swatch', { style: `background:${css}` });
 }
 
-function colorLabel(aci: number, rgb?: number): string {
+export function colorLabel(aci: number, rgb?: number): string {
   if (rgb !== undefined) return `RGB ${(rgb >> 16) & 255},${(rgb >> 8) & 255},${rgb & 255}`;
   if (aci === 256) return 'ByLayer';
   if (aci === 0) return 'ByBlock';
@@ -540,6 +540,21 @@ export class PropertiesPanel {
             const n = Number(v);
             this.app.editor.setDimOverride([r], DIMVAR.DIMSCALE, v.trim() === '' ? null : n > 0 ? n : null);
           }));
+        }
+        {
+          // label direction: along the dimension line, or always horizontal (DIMTIH / DIMTOH overrides)
+          const v = dimStyleFor(this.app.doc, r).v;
+          const horiz = Number(v.DIMTIH) !== 0 && Number(v.DIMTOH) !== 0;
+          const sel = h('select.inp', { 'aria-label': 'Label direction' },
+            h('option', { value: 'aligned' }, 'Aligned with dimension line'),
+            h('option', { value: 'horizontal' }, 'Horizontal')) as HTMLSelectElement;
+          sel.value = horiz ? 'horizontal' : 'aligned';
+          sel.addEventListener('change', () => {
+            const on = sel.value === 'horizontal' ? 1 : 0;
+            this.app.editor.setDimOverrides([r], [[DIMVAR.DIMTIH, on], [DIMVAR.DIMTOH, on]], 'Label direction');
+          });
+          rows.push(this.row('Label direction', sel));
+          rows.push(this.row('Label position', h('button.btn.small', { title: 'Back to the middle of the dimension line (DIMTEDIT)', onclick: () => this.app.editor.centreDimText([r]) }, 'Centre on line')));
         }
         rows.push(this.row('Style', h('span.ds-prop', r.str(3, 'Standard'), ' ',
           h('button.btn.small', { title: 'Open the Dimension Style Manager on this style', onclick: () => openDimStyleManager(this.app, r.str(3, 'Standard')) }, 'Edit style…'))));

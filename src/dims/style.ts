@@ -36,7 +36,7 @@ export function isMetric(doc: DxfDocument): boolean {
 }
 
 /** Group codes of commonly overridden variables, by name. */
-export const DIMVAR = { DIMSCALE: 40, DIMASZ: 41, DIMEXO: 42, DIMEXE: 44, DIMTXT: 140, DIMGAP: 147, DIMDEC: 271, DIMTAD: 77 } as const;
+export const DIMVAR = { DIMSCALE: 40, DIMASZ: 41, DIMEXO: 42, DIMEXE: 44, DIMTXT: 140, DIMGAP: 147, DIMDEC: 271, DIMTAD: 77, DIMTIH: 73, DIMTOH: 74, DIMTIX: 174 } as const;
 
 const NAME_KINDS = new Set(['style', 'ltype', 'arrow']);
 

@@ -361,7 +361,8 @@ export function buildDimension(doc: DxfDocument, rec: DxfRecord, st: DimStyle): 
       label = dimLabel(measurement, 'linear', st, override, radius ? 'R' : '%%c');
       const tw = out.width(label);
       const dir = unit(sub(q, c));
-      const pos = userText ? o(11) : add(q, mul(dir, 2 * st.asz + tw / 2 + g));
+      // DIMTIX: the label stays on the dimension line, centred (radius: halfway along it; diameter: at the centre)
+      const pos = userText ? o(11) : num('DIMTIX') ? (radius ? mul(add(c, q), 0.5) : c) : add(q, mul(dir, 2 * st.asz + tw / 2 + g));
       const outside = len(sub(pos, c)) > r + 1e-9;
       // center mark / center lines (DIMCEN), drawn when the dimension sits outside the curve
       const cen = num('DIMCEN') * sc;

@@ -59,6 +59,7 @@ await page.waitForTimeout(150);
 console.log('7) Ctrl+1 again:', await state());
 for (const t of ['PR', '']) { await page.keyboard.type(t); await page.keyboard.press('Enter'); await page.waitForTimeout(100); }
 console.log('8) PR command:', await state());
+await page.click('.rtab[data-tab=view]');
 await page.locator('.toolbar .toggle', { hasText: 'Properties' }).click();
 console.log('9) toolbar Properties unpins:', await state());
 

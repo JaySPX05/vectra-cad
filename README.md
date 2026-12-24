@@ -117,7 +117,7 @@ A parallel (orthographic) view is an affine map, so geometry is built once in 3D
 snapping, grips and editing all run on the projected geometry, so they work in every view. The top view is
 the identity rotation, which gives exactly the same output as before (`src/geom/view.ts`, `src/render/prims.ts`, `src/render/scene.ts`).
 
-- **Views:** Top, Bottom, Front, Back, Left, Right, and the four isometrics (toolbar or `VIEW`). Return to the top view with `PLAN`.
+- **Views:** Top, Bottom, Front, Back, Left, Right, and the four isometrics (View ribbon tab or `VIEW`). Return to the top view with `PLAN`.
   Orbit with **Shift + middle-drag** or the Orbit toggle (`3DORBIT`). Drawings open in their saved
   `*Active` VPORT view direction.
 - **Visual styles** (`VSCURRENT`): 2D Wireframe, Hidden, Shaded, Shaded + edges. Faces are lit with a two-sided headlight.
@@ -140,7 +140,10 @@ ortho, the drawing plane and dimension directions all use it. Geometry is still 
 
 - **`UCS`**: pick a new origin (Enter to accept), or also pick a point on the new X axis and one in the new XY plane
   (3-point). Other options: World, Previous, View (XY parallel to the screen), X/Y/Z (rotate about an axis), and
-  NAmed (Save / Restore / Delete / ? on the UCS table). The toolbar UCS menu offers the same choices.
+  NAmed (Save / Restore / Delete / ? on the UCS table). The View tab's UCS menu offers the same choices.
+- While you pick the X-axis and XY-plane points, the new UCS's X and Y axes are previewed, so you can check the picks before clicking.
+- **`UCS OBject`** (or UCS menu → Object…): click a line or polyline segment to put the origin at its nearer end with X along
+  it, or an arc or circle to put the origin at its centre.
 - The current UCS is saved in the drawing (`$UCSORG/$UCSXDIR/$UCSYDIR/$UCSNAME` and the `*Active` viewport). UCS changes can be undone.
 - The **UCS icon** sits at the origin. `UCSICON` takes ON, OFF, ORigin or Noorigin.
 - In a tilted UCS, entities drawn there get the UCS Z axis as their extrusion and OCS coordinates. MOVE, ROTATE and SCALE use UCS directions.
@@ -163,7 +166,15 @@ DIMPOST, and whether text sits above the line or centred in it (`src/dims/`).
 | `DIMDYN` | Dynamic label height: labels follow the measured value (ratio, limits, rounding). |
 | `DIMSTYLE` (D, DDIM) | The **Dimension Style Manager** (see below). `-DIMSTYLE` lists styles and sets the current one at the command line. |
 
-All of these, plus `DIST` and `ID`, are in the toolbar's **Measure / Dimension** dropdown. Its groups are Measure, Create dimension, Edit, and Size & style.
+All of these, plus `DIST` and `ID`, are on the **Annotate** ribbon tab, in the Dimensions, Labels, Size & style and Measure groups.
+
+**Label placement.** New dimensions keep their label **aligned with the dimension line** and **in its middle**, even
+when the drawing's style says horizontal text or the label doesn't fit (DIMTIH/DIMTOH off, DIMTIX on, saved as
+per-dimension overrides so AutoCAD shows the same). For radius and diameter dimensions the click only gives the
+line's direction: the label sits halfway along a radius, or at the centre of a diameter. The Annotate tab's
+**Aligned & centred** toggle turns this off (remembered) for AutoCAD's own placement.
+- `DIMTEDIT` (DIMTED, Annotate → **Centre text**) puts the labels of selected dimensions back in the middle and keeps them there.
+- In Properties, a dimension's **Label direction** switches between aligned and horizontal, and **Centre on line** re-centres it.
 
 **Label size.** New dimensions are sized automatically. The label is at least 1/70 of the drawing's extent (other
 dimensions excluded), rounded up to a standard height (… 2.5, 3.5, 5, 7 …). It is never smaller than the style's own.
@@ -174,13 +185,13 @@ selected ones. The Properties panel shows each dimension's text height and lets 
 **Resizing labels.**
 - **One dimension:** select it and type a height in Properties → **Text height**. Leave it empty to go back to the style's height.
 - **Several dimensions:** select them all; Properties then shows one shared **Text height** field.
-- **New dimensions:** `DIMTXT` (Dimension menu → Label height…) sets the height used from then on, and also applies it to
+- **New dimensions:** `DIMTXT` (Annotate → Height…) sets the height used from then on, and also applies it to
   any selected dimensions. `DIMTXT Auto` returns to automatic sizing.
 
 Text height only resizes the label: it is stored as a DIMTXT override, divided by DIMSCALE so the height is exact.
 To resize the label *and* the arrows/gaps together, use `DIMSCALE` or the **Dim scale** field instead.
 
-**Dynamic label height** (`DIMDYN`, or `DIMTXT` → Dynamic, or Measure / Dimension → Dynamic label height…).
+**Dynamic label height** (`DIMDYN`, or `DIMTXT` → Dynamic, or Annotate → Dynamic…).
 Each label's height follows what its dimension measures:
 - **What counts as the measured size:** the length, the radius or diameter, the arc length for angles, or the leader length for ordinates.
 - **Formula:** height = size × ratio (default 8 %), kept between a minimum and maximum (defaults: drawing extent / 250 and / 25), then rounded to the nearest standard height (… 2.5, 3.5, 5, 7, 10 …). Rounding can be turned off.
@@ -194,7 +205,7 @@ dimension, as AutoCAD does. The text override can also be edited in Properties.
 
 ## Dimension Style Manager
 
-`DIMSTYLE` (`D`), Measure / Dimension → **Style…**, or **Edit style…** next to a selected dimension's style in Properties
+`DIMSTYLE` (`D`), Annotate → **Style…**, or **Edit style…** next to a selected dimension's style in Properties
 opens AutoCAD's Dimension Style Manager (`src/ui/dimstyle-dialog.ts`). It works on the drawing's real DIMSTYLE table,
 so styles round-trip to AutoCAD.
 
@@ -266,21 +277,41 @@ Park Drive, Billerica, MA 01821.*
 
 The viewer also handles layers (on/off, freeze, colour), ACI and true colour, linetypes and lineweights. You can pan, zoom at the cursor and zoom to extents, use dark and light backgrounds, and work with 20k-entity drawings interactively.
 
+**Workspace.**
+
+- **Ribbon** with **Home** (Draw, Modify, Properties), **Annotate** (Dimensions, Labels, Size & style, Measure) and
+  **View** (Views, Coordinates, Display, Panels) tabs. The last tab used is remembered.
+- **A tab for every drawing.** New and Open (and drawings double-clicked while the app is running) open in their own
+  tab, each with its own view, selection, UCS and undo history. Opening a file replaces an untouched new drawing.
+  `•` marks a modified drawing; `×`, middle-click or **Ctrl+W** closes it, asking to save if needed. **Ctrl+N** opens a
+  new drawing, **Ctrl+Tab** switches. Closing the app asks once and saves every modified drawing. In a browser tab,
+  Ctrl+W / Ctrl+N / Ctrl+Tab belong to the browser, so use the tab bar there.
+- **Home → Properties** shows the layer, colour and linetype of the selection and changes them, or, with nothing
+  selected, sets what new objects get (like AutoCAD's ByLayer / CECOLOR / CELTYPE). Standard linetypes (DASHED, HIDDEN,
+  CENTER, PHANTOM, DOT, DASHDOT, DIVIDE, BORDER) are listed under **Load** and are added to the drawing when used, in
+  acadiso.lin sizes for metric drawings. **LT scale** is the drawing's `LTSCALE`.
+
 **Inspecting.**
 
 - Properties panel with computed geometry (length, area, radius…). It floats over the right edge of the drawing and opens
-  only when something is selected; `×` closes it until the next selection. **Ctrl+1**, the toolbar **Properties** toggle or
+  only when something is selected; `×` closes it until the next selection. **Ctrl+1**, View → **Properties** or
   `PROPERTIES` (`PR`) keep it open, showing drawing information when nothing is selected.
-- The Layers / Drawing database column can be hidden with the toolbar **Layers** toggle, its `«` button or **Ctrl+2**
+- The Layers / Drawing database column can be hidden with View → **Layers**, its `«` button or **Ctrl+2**
   (remembered between sessions); `LAYER` (`LA`) brings it back. In a browser tab, Ctrl+1 / Ctrl+2 switch tabs, so use the
-  toolbar toggles there.
+  View tab's toggles there.
 - Every DXF group shown with its meaning, and **editable in place**.
 - Handle links let you follow owners and references (block records, dictionaries…).
 - Explorer for header variables, tables, blocks, objects, and entity counts by type.
 
 **Editing** (all undoable, and saved back to the file's own DXF version):
 
-- AutoCAD-style command line: `LINE PLINE RECTANG CIRCLE ARC TEXT MOVE COPY ROTATE SCALE ERASE UNDO REDO ZOOM DIST ID LIST LAYER PROPERTIES REGEN HELP`.
+- AutoCAD-style command line: `LINE PLINE RECTANG CIRCLE ARC TEXT MOVE COPY ROTATE SCALE STRETCH ERASE UNDO REDO ZOOM DIST ID LIST LAYER COLOR LINETYPE LTSCALE PROPERTIES REGEN VIEWRES CURSORSIZE HELP`.
+- `STRETCH` (S): pick a crossing window, then a base and second point. Endpoints, vertices and dimension definition
+  points inside the window move; objects entirely inside move whole. Circles, text and blocks move when their centre or
+  insertion point is inside. A stretched arc keeps its other end and its included angle.
+- `LTSCALE` (LTS) sets the global linetype scale. `VIEWRES` (1–20000, default 1000 = 128 segments per circle) sets how
+  smooth circles and arcs look. `CURSORSIZE` sets the crosshair length as a percentage of the drawing area (default 5,
+  100 = full screen). Both are remembered and are also on View → Display.
 - Coordinate input: `x,y`, `@dx,dy`, `@d<angle`, or direct distance entry.
 - Object snaps: end, mid, center, quadrant, intersection, insertion, node.
 - ORTHO (F8), OSNAP (F3).
@@ -306,6 +337,8 @@ The viewer also handles layers (on/off, freeze, colour), ACI and true colour, li
   - regenerating after modify;
   - exact undo.
   ezdxf reads every written style value back.
+- `test/features.test.ts`: STRETCH (lines, polylines, arcs, circles, dimensions, undo), linetype loading and saving,
+  LTSCALE, VIEWRES, centred radius/diameter labels and DIMTEDIT.
 - `test/edit.test.ts`: for every entity in every sample, transforming the *data* matches transforming the *rendered geometry*, and undo restores the file byte-for-byte.
 - All edited outputs pass `ezdxf.audit()` with 0 errors.
 - The browser scripts run the real UI (selection, grips, commands, raw edits, save). Screenshots were compared against ezdxf's own renderer (`scripts/ref_render.py`).

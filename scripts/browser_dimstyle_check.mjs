@@ -38,7 +38,8 @@ const before = await dims();
 console.log('dimensions:', before.length, 'styles used:', [...new Set(before.map((d) => d.style))].join(','));
 
 // 1) open from the Measure / Dimension menu
-await page.locator('select[title="Measure & dimension"]').selectOption('DIMSTYLE');
+await page.click('.rtab[data-tab=annotate]');
+await page.click('[data-cmd=DIMSTYLE]');
 await wait(300);
 const mgr = page.locator('.ds-manager-modal');
 console.log('manager open:', await mgr.isVisible(), '|', await mgr.locator('.ds-current').innerText());
