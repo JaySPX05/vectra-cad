@@ -15,7 +15,9 @@ import { Editor } from '../edit/editor';
 import { gripsFor, applyGrip, type Grip } from '../edit/grips';
 import { similarity, transformEntity } from '../edit/transform';
 import { desktop } from '../desktop';
-import { findSnap, type SnapPoint } from './snap';
+import { findSnap, type SnapKind, type SnapPoint } from './snap';
+import { convertVersion } from '../model/version';
+import { ACAD_VERSIONS as VERSION_NAMES } from '../model/database';
 import { EMPTY_DXF } from '../model/template';
 export { EMPTY_DXF };
 import { getViewRes, setViewRes } from '../geom/tessellate';
@@ -40,6 +42,11 @@ export interface PointPrompt extends PromptBase {
   allowEmpty?: boolean;
   /** Typed plain numbers resolve as strings (angles, factors) instead of direct distances. */
   rawNumber?: boolean;
+  /** Second corner of a selection window: draw the window from this (UCS) corner; `crossing` forces the crossing style. */
+  boxFrom?: P2;
+  crossing?: boolean;
+  /** Selection corners: no object snap. */
+  noSnap?: boolean;
   resolve: (v: P2 | string | null) => void;
   reject: (e: Error) => void;
 }
@@ -59,7 +66,7 @@ export interface EntityPrompt extends PromptBase {
   kind: 'entity';
   filter: (r: DxfRecord) => boolean;
   allowEmpty?: boolean;
-  resolve: (v: { rec: DxfRecord; p: P2 } | null) => void;
+  resolve: (v: { rec: DxfRecord; p: P2 } | string | null) => void;
   reject: (e: Error) => void;
 }
 export type Prompt = PointPrompt | TextPrompt | SelectPrompt | EntityPrompt;
@@ -72,6 +79,37 @@ const TAB_FIELDS = [
   'currentColor', 'currentLinetype', 'ucs', 'ucsHistory', 'viewDirection', 'visualStyle', 'dimOverrides', 'autoFit', 'lastPoint',
 ] as const;
 type TabState = Record<(typeof TAB_FIELDS)[number], unknown>;
+
+/** Settings from the Options dialog (remembered on this computer). */
+export interface AppOptions {
+  /** Object snap modes in use. */
+  snapModes: SnapKind[];
+  /** Snap aperture and pickbox, in screen pixels (half size). */
+  aperture: number;
+  pickbox: number;
+  /** Grip half size in pixels; grips are shown for up to `gripLimit` selected objects. */
+  gripSize: number;
+  gripLimit: number;
+  /** Highlight objects under the cursor. */
+  hover: boolean;
+  /** Right-click acts as Enter (ends or repeats a command). */
+  rightClickEnter: boolean;
+  /** Version to save drawings as ('' = keep each drawing's own). */
+  saveVersion: string;
+  /** Units of new drawings. */
+  newUnits: 'mm' | 'in';
+}
+export const DEFAULT_OPTIONS: AppOptions = {
+  snapModes: ['endpoint', 'midpoint', 'center', 'quadrant', 'intersection', 'insertion', 'node'],
+  aperture: 10, pickbox: 5, gripSize: 4, gripLimit: 60, hover: true, rightClickEnter: true, saveVersion: '', newUnits: 'mm',
+};
+function loadOptions(): AppOptions {
+  try {
+    return { ...DEFAULT_OPTIONS, ...JSON.parse(localStorage.getItem('vectra.options') ?? '{}') };
+  } catch {
+    return { ...DEFAULT_OPTIONS };
+  }
+}
 
 /** Answer to "save changes?" when a modified drawing is closed. */
 export type CloseChoice = 'save' | 'discard' | 'cancel';
@@ -111,6 +149,9 @@ export class App {
   currentLinetype = 'BYLAYER';
   /** New dimensions: label aligned with the dimension line and centred on it (DIMTIH/DIMTOH 0, DIMTIX 1). Remembered. */
   dimLabelCentred = prefNum('vectra.dimLabelCentred', 1, 0, 1) === 1;
+  /** Options dialog settings. */
+  opts: AppOptions = loadOptions();
+  private snapModeSet = new Set<SnapKind>(this.opts.snapModes);
   /** CURSORSIZE: crosshair length in % of the drawing area (100 = full screen). Remembered. */
   cursorSize = prefNum('vectra.cursorSize', 5, 1, 100);
   /** Open drawings (document tabs). The active tab's state lives in this object's own fields. */
@@ -131,6 +172,8 @@ export class App {
   visualStyle: VisualStyle = 'wireframe';
   /** Left-drag orbits instead of selecting. */
   orbitMode = false;
+  /** PAN command: left-drag pans the view. */
+  panMode = false;
   /** Current user coordinate system (mirrors the drawing's $UCSORG/$UCSXDIR/$UCSYDIR). */
   ucs: Ucs = Ucs.WORLD;
   private ucsHistory: Ucs[] = [];
@@ -249,7 +292,9 @@ export class App {
   newDocument(): void {
     if (this.doc) this.openTab();
     // A minimal R2018 template, parsed like any other file.
-    this.load(EMPTY_DXF, `Drawing${++this.drawingCount}.dxf`);
+    // inch drawings: $INSUNITS 1 and imperial defaults ($MEASUREMENT 0)
+    const tpl = this.opts.newUnits === 'in' ? EMPTY_DXF.replace(['$INSUNITS', '70', '4'].join('\n'), ['$INSUNITS', '70', '1', '9', '$MEASUREMENT', '70', '0'].join('\n')) : EMPTY_DXF;
+    this.load(tpl, `Drawing${++this.drawingCount}.dxf`);
   }
 
   // ---- document tabs ------------------------------------------------------------------------
@@ -367,6 +412,7 @@ export class App {
    * browser: download a .dxf. Resolves false if the user cancelled.
    */
   async save(saveAs = false): Promise<boolean> {
+    this.applySaveVersion();
     const dxfName = this.fileName.replace(/\.(dxf|dwg)$/i, '') + '.dxf';
     if (desktop) {
       const data = new TextEncoder().encode(writeDxf(this.doc));
@@ -440,6 +486,24 @@ export class App {
     else this.autoFit = false;
     this.emit(this.onView);
     this.redraw();
+  }
+
+  /** Change an Options setting (remembered). */
+  setOption<K extends keyof AppOptions>(k: K, v: AppOptions[K]): void {
+    this.opts = { ...this.opts, [k]: v };
+    this.snapModeSet = new Set(this.opts.snapModes);
+    try { localStorage.setItem('vectra.options', JSON.stringify(this.opts)); } catch { /* not remembered */ }
+    this.redraw();
+  }
+
+  /** Options > Save as: bring the drawing to the chosen version before it is written (one undo step). */
+  private applySaveVersion(): void {
+    const v = this.opts.saveVersion;
+    if (!v || !this.doc || this.doc.version === v || this.doc.version < 'AC1015') return;
+    const from = this.doc.version;
+    const r = this.editor.history.run('Save as version', (tx) => convertVersion(this.doc, v, tx));
+    if (r.ok) this.log(`Drawing converted from ${VERSION_NAMES[from] ?? from} to ${VERSION_NAMES[v] ?? v} for saving.`);
+    for (const w of r.warnings) this.log(w, 'warn');
   }
 
   /** VIEWRES (remembered): regenerates every drawing's curves. */
@@ -574,9 +638,14 @@ export class App {
       ctx.restore();
     }
     this.drawGrips(ctx);
-    if (this.box) {
-      const { x0, y0, x1, y1 } = this.box;
-      const crossing = x1 < x0;
+    const pb = this.prompt?.kind === 'point' && this.prompt.boxFrom ? this.prompt : null;
+    const box = this.box ?? (pb && this.cursorOk ? (() => {
+      const [x0, y0] = this.toScreen(this.ucs.toWcs(pb.boxFrom!));
+      return { x0, y0, x1: this.screen[0], y1: this.screen[1], forced: pb.crossing };
+    })() : null);
+    if (box) {
+      const { x0, y0, x1, y1 } = box;
+      const crossing = x1 < x0 || !!(box as { forced?: boolean }).forced;
       ctx.save();
       ctx.fillStyle = crossing ? 'rgba(80,200,120,0.12)' : 'rgba(80,140,255,0.12)';
       ctx.strokeStyle = crossing ? '#5c8' : '#58f';
@@ -655,7 +724,8 @@ export class App {
     const r = Math.max(6, (this.cursorSize / 100) * Math.max(this.view.w, this.view.h) / 2);
     ctx.moveTo(x - r, y + 0.5); ctx.lineTo(x + r, y + 0.5);
     ctx.moveTo(x + 0.5, y - r); ctx.lineTo(x + 0.5, y + r);
-    if (!(this.prompt?.kind === 'point')) ctx.strokeRect(x - 4.5, y - 4.5, 9, 9);
+    const pb = this.opts.pickbox;
+    if (!(this.prompt?.kind === 'point')) ctx.strokeRect(x - pb - 0.5, y - pb - 0.5, 2 * pb + 1, 2 * pb + 1);
     ctx.stroke();
     ctx.restore();
   }
@@ -686,7 +756,7 @@ export class App {
   }
 
   private gripList(): { rec: DxfRecord; grip: Grip }[] {
-    if (this.prompt || this.selection.size === 0 || this.selection.size > 60) return [];
+    if (this.prompt || this.selection.size === 0 || this.selection.size > this.opts.gripLimit) return [];
     const out: { rec: DxfRecord; grip: Grip }[] = [];
     for (const r of this.selection) for (const g of gripsFor(r)) out.push({ rec: r, grip: g });
     return out;
@@ -700,8 +770,9 @@ export class App {
       const hot = this.hotGrip && this.hotGrip.rec === rec && this.hotGrip.grip === grip;
       ctx.fillStyle = hot ? '#ff3b30' : '#2f7dff';
       ctx.strokeStyle = '#0b2a66';
-      ctx.fillRect(x - 4, y - 4, 8, 8);
-      ctx.strokeRect(x - 4.5, y - 4.5, 9, 9);
+      const gs = this.opts.gripSize;
+      ctx.fillRect(x - gs, y - gs, 2 * gs, 2 * gs);
+      ctx.strokeRect(x - gs - 0.5, y - gs - 0.5, 2 * gs + 1, 2 * gs + 1);
     }
     ctx.restore();
   }
@@ -780,9 +851,10 @@ export class App {
     }
     const wantsPoint = this.prompt?.kind === 'point' || !!this.hotGrip;
     this.snap = null;
-    if (wantsPoint && this.snapOn) this.snap = findSnap(this.scene, this.cam[0], this.cam[1], 10 / this.view.s);
+    const noSnap = this.prompt?.kind === 'point' && this.prompt.noSnap;
+    if (wantsPoint && this.snapOn && !noSnap) this.snap = findSnap(this.scene, this.cam[0], this.cam[1], this.opts.aperture / this.view.s, undefined, this.snapModeSet);
     if (!wantsPoint && !this.box && !this.pan && !this.orbit) {
-      const g = this.scene.pick(this.cam[0], this.cam[1], 5 / this.view.s);
+      const g = this.opts.hover ? this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s) : null;
       const nh = g ? g.rec : null;
       if (nh !== this.hover) this.hover = nh;
     } else this.hover = null;
@@ -798,7 +870,11 @@ export class App {
     return new Promise((resolve, reject) => this.setPrompt({ kind: 'text', message, def, resolve, reject }));
   }
   getEntity(message: string, filter: (r: DxfRecord) => boolean, allowEmpty = false): Promise<{ rec: DxfRecord; p: P2 } | null> {
-    return new Promise((resolve, reject) => this.setPrompt({ kind: 'entity', message, filter, allowEmpty, resolve, reject }));
+    return new Promise((resolve, reject) => this.setPrompt({ kind: 'entity', message, filter, allowEmpty, resolve: (v) => resolve(typeof v === 'string' ? null : v), reject }));
+  }
+  /** Pick an object, or type one of `keywords` (resolves with the keyword). */
+  getEntityOr(message: string, filter: (r: DxfRecord) => boolean, keywords: string[], allowEmpty = true): Promise<{ rec: DxfRecord; p: P2 } | string | null> {
+    return new Promise((resolve, reject) => this.setPrompt({ kind: 'entity', message, filter, keywords, allowEmpty, resolve, reject }));
   }
   getSelection(message = 'Select objects'): Promise<DxfRecord[]> {
     if (this.selection.size) return Promise.resolve([...this.selection]);
@@ -897,10 +973,10 @@ export class App {
       this.orbit = { x: px, y: py, dir: this.viewDirection };
       return;
     }
-    if (e.button === 1 || e.button === 2 || (e.button === 0 && this.spaceDown)) {
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && (this.spaceDown || this.panMode))) {
       if (e.button === 2 && !this.pan) {
-        // right click = Enter, like AutoCAD's default
-        if (this.prompt) {
+        // right click = Enter, like AutoCAD's default (can be turned off in Options)
+        if (this.prompt && this.opts.rightClickEnter) {
           if (this.prompt.kind === 'select') this.answer([...this.selection]);
           else this.answer(null);
         }
@@ -914,9 +990,11 @@ export class App {
     if (e.button !== 0) return;
     const p = this.prompt;
     if (p?.kind === 'entity') {
-      const g = this.scene.pick(this.cam[0], this.cam[1], 5 / this.view.s);
-      if (g && p.filter(g.rec)) this.answer({ rec: g.rec, p: this.effectiveCursor() });
-      else this.log(g ? `${g.rec.type} can't be used here.` : 'Nothing found there.', 'warn');
+      // the nearest object this prompt accepts, so e.g. a hatch around a circle doesn't get in the way
+      const g = this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s, p.filter);
+      const any = g ?? this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s);
+      if (g) this.answer({ rec: g.rec, p: this.effectiveCursor() });
+      else this.log(any ? `${any.rec.type} can't be used here.` : 'Nothing found there.', 'warn');
       return;
     }
     if (p?.kind === 'point') {
@@ -933,7 +1011,7 @@ export class App {
       return;
     }
     if (!p) {
-      const tol = 6 / this.view.s;
+      const tol = (this.opts.gripSize + 2) / this.view.s;
       for (const g of this.gripList()) {
         const q = project(this.scene.rot, [g.grip.x, g.grip.y, g.grip.z]);
         if (Math.abs(q[0] - this.cam[0]) <= tol && Math.abs(q[1] - this.cam[1]) <= tol) {
@@ -947,7 +1025,7 @@ export class App {
       this.finishBox(e.shiftKey);
       return;
     }
-    const hit = this.scene.pick(this.cam[0], this.cam[1], 5 / this.view.s);
+    const hit = this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s);
     if (hit) {
       if (e.shiftKey) this.select([hit.rec], 'remove');
       else this.select([hit.rec], 'add');

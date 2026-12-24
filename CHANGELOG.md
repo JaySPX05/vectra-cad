@@ -4,6 +4,47 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.4.0 — editing commands, Options, printing
+
+**DWG**
+- LibreDWG updated 0.8.1 → 0.10.0 (fixes for large and unusual drawings; AutoCAD 2010+ tables are no longer written as empty records).
+- Drawings that LibreDWG reads with only warnings (bad checksums, unknown objects) now open instead of failing.
+
+**New commands**
+- **Draw:** `SPLINE` (SPL, a smooth curve through the points you pick), `POINT` (PO, as many points as you click),
+  `HATCH` (H: pick inside a closed polyline or circle, islands are left open; or select closed objects; ANSI31,
+  ANSI32, ANSI37, NET, LINE, DASH, DOTS, CROSS, SOLID), `MLEADER` (MLD: arrow, landing, text), `CENTERMARK` (CM).
+- **Modify:** `MIRROR` (MI, text stays readable), `OFFSET` (O, distance or Through), `ARRAY` (AR, rectangular or
+  polar), `ALIGN` (AL), `TRIM` (TR) and `EXTEND` (EX) (Enter uses every object as an edge), `FILLET` (F, radius or 0),
+  `EXPLODE` (X: polylines, blocks, dimensions), `PEDIT` (PE: close, open, join, width; lines and arcs can be turned into a polyline).
+- **Blocks:** `BLOCK` (B) makes a named block from objects; `INSERT` (I) places one with scale and rotation.
+- **Selection:** `QSELECT` Quick Select by object type and property (colour, layer, linetype, block name, contents, radius…).
+- **View:** `PAN` (P) mode; Pan, Orbit and Regen are on the View tab.
+- **Output:** `PLOT` / `PRINT` (Ctrl+P), `PAGESETUP` (paper A4–A0 / Letter / Legal / Tabloid, orientation, extents,
+  display or a picked window, fit or 1:N scale, monochrome, lineweights, preview) and `EXPORTPDF` (Convert to PDF).
+
+**STRETCH like ZWCAD**
+- A dashed green crossing box follows the cursor; add as many windows as you like and press Enter. Clicking an object
+  takes it whole. Then a base point (or **Displacement**) and a second point, with the objects dragged live.
+
+**Options** (`OPTIONS`, Home → Options…, Tools → Options)
+- Display, Open and Save, Drafting, Selection and User Preferences tabs.
+- **Open and Save:** save drawings as AutoCAD 2000, 2004, 2007, 2010, 2013 or 2018 DXF (up or down), or convert the
+  open drawing now; units for new drawings.
+- **Drafting:** object snap modes and aperture. **Selection:** pickbox, grip size, hover highlight.
+- Background, crosshair size, arc smoothness, UCS icon, Roman S fonts, right-click as Enter.
+
+**Dimensions**
+- The label sits **in** the dimension line, with the line running from each arrow up to the value.
+- Radius and diameter labels go where you drag them, with the line running out to the value (back to AutoCAD's way).
+- Ordinate values sit right at the end of the leader (horizontal labels were pushed away by half their width).
+
+**Other**
+- Open and Save As start in the folder used last, also after a restart.
+- Properties shows the **Object type** (and **Block name** for blocks).
+- Picking an object for a command ignores objects it can't use (a hatch around a circle no longer gets in the way).
+- New ribbon tabs: **Insert** (blocks) and **Output** (print, page setup, PDF).
+
 ## 0.3.0 — ribbon, drawing tabs, STRETCH
 
 **Workspace**

@@ -504,7 +504,11 @@ export function buildDimension(doc: DxfDocument, rec: DxfRecord, st: DimStyle): 
       }
       const tw = out.width(label);
       const ang = num('DIMTOH') ? hd : readable(Math.atan2(lead[1] * s, lead[0] * s));
-      textPos = userText ? o(11) : add(end, mul(lead, s * (g + tw / 2)));
+      // the text box's half extent along the leader: half its width when it runs along the leader,
+      // half its height when it lies across it (horizontal text on a vertical leader)
+      const da = ang - Math.atan2(lead[1], lead[0]);
+      const half = Math.abs(Math.cos(da)) * tw / 2 + Math.abs(Math.sin(da)) * h / 2;
+      textPos = userText ? o(11) : add(end, mul(lead, s * (g + half)));
       out.text(textPos, ang, label, txtPart, textOpts);
       out.defpoint(rec.point(13));
       out.defpoint(rec.point(14));

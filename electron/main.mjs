@@ -3,7 +3,7 @@
 // module workers and WebAssembly behave as in a browser. Nothing is loaded from the network.
 import { app, BrowserWindow, Menu, dialog, ipcMain, protocol, session, shell } from 'electron';
 import { readFile, writeFile, stat } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -54,9 +54,30 @@ async function serve(request) {
 }
 
 // ---- files -------------------------------------------------------------------------------------
+// The folder of the last drawing opened or saved: Open and Save As start there next time (also after a restart).
+const SETTINGS = () => path.join(app.getPath('userData'), 'settings.json');
+let settings = null;
+function loadSettings() {
+  if (!settings) {
+    try { settings = JSON.parse(readFileSync(SETTINGS(), 'utf8')); } catch { settings = {}; }
+  }
+  return settings;
+}
+function rememberFolder(file) {
+  const dir = path.dirname(file);
+  if (loadSettings().lastDir === dir) return;
+  settings.lastDir = dir;
+  try { writeFileSync(SETTINGS(), JSON.stringify(settings)); } catch { /* not remembered */ }
+}
+const lastDir = () => {
+  const d = loadSettings().lastDir;
+  return d && existsSync(d) ? d : undefined;
+};
+
 async function readDrawing(p) {
   const st = await stat(p);
   if (!st.isFile()) throw new Error(`${p} is not a file`);
+  rememberFolder(p);
   return { path: p, name: path.basename(p), data: new Uint8Array(await readFile(p)) };
 }
 
@@ -91,6 +112,7 @@ ipcMain.handle('file:initial', async () => {
 ipcMain.handle('file:open', async () => {
   const r = await dialog.showOpenDialog(win, {
     title: 'Open drawing',
+    defaultPath: lastDir(),
     properties: ['openFile'],
     filters: [{ name: 'Drawings (*.dxf, *.dwg)', extensions: ['dxf', 'dwg'] }, { name: 'All files', extensions: ['*'] }],
   });
@@ -101,6 +123,7 @@ ipcMain.handle('file:open', async () => {
 ipcMain.handle('file:save', async (_e, filePath, data) => {
   if (typeof filePath !== 'string' || !/\.dxf$/i.test(filePath)) throw new Error('Only .dxf files can be written.');
   await writeFile(filePath, Buffer.from(data));
+  rememberFolder(filePath);
   app.addRecentDocument(filePath);
   return { path: filePath, name: path.basename(filePath) };
 });
@@ -108,14 +131,57 @@ ipcMain.handle('file:save', async (_e, filePath, data) => {
 ipcMain.handle('file:save-as', async (_e, suggestedPath, data) => {
   const r = await dialog.showSaveDialog(win, {
     title: 'Save drawing as DXF',
-    defaultPath: suggestedPath,
+    // a new drawing has no folder yet: start in the last one used
+    defaultPath: path.isAbsolute(String(suggestedPath)) ? suggestedPath : path.join(lastDir() ?? app.getPath('documents'), String(suggestedPath)),
     filters: [{ name: 'DXF drawing (*.dxf)', extensions: ['dxf'] }],
   });
   if (r.canceled || !r.filePath) return null;
   const target = /\.dxf$/i.test(r.filePath) ? r.filePath : r.filePath + '.dxf';
   await writeFile(target, Buffer.from(data));
+  rememberFolder(target);
   app.addRecentDocument(target);
   return { path: target, name: path.basename(target) };
+});
+
+// ---- printing -------------------------------------------------------------------------------------
+/** A hidden window showing just the page image at its paper size (no scripts, no network). */
+async function pageWindow(url, w, h) {
+  if (typeof url !== 'string' || !url.startsWith('data:image/png;base64,')) throw new Error('Not a page image.');
+  const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false, contextIsolation: true } });
+  const html = `<!doctype html><style>@page{size:${+w}mm ${+h}mm;margin:0}html,body{margin:0}img{width:${+w}mm;height:${+h}mm;display:block}</style><img src="${url}">`;
+  await pw.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  return pw;
+}
+
+ipcMain.handle('print:image', async (_e, url, w, h) => {
+  const pw = await pageWindow(url, w, h);
+  try {
+    return await new Promise((resolve) => {
+      pw.webContents.print({ silent: false, printBackground: true, margins: { marginType: 'none' }, pageSize: { width: Math.round(w * 1000), height: Math.round(h * 1000) } },
+        (ok) => resolve(ok));
+    });
+  } finally {
+    pw.destroy();
+  }
+});
+
+ipcMain.handle('print:pdf', async (_e, url, w, h, suggestedPath) => {
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Save drawing as PDF',
+    defaultPath: path.isAbsolute(String(suggestedPath)) ? suggestedPath : path.join(lastDir() ?? app.getPath('documents'), String(suggestedPath)),
+    filters: [{ name: 'PDF (*.pdf)', extensions: ['pdf'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  const target = /\.pdf$/i.test(r.filePath) ? r.filePath : r.filePath + '.pdf';
+  const pw = await pageWindow(url, w, h);
+  try {
+    const pdf = await pw.webContents.printToPDF({ printBackground: true, pageSize: { width: w / 25.4, height: h / 25.4 }, margins: { top: 0, bottom: 0, left: 0, right: 0 } });
+    await writeFile(target, pdf);
+    rememberFolder(target);
+    return target;
+  } finally {
+    pw.destroy();
+  }
 });
 
 ipcMain.on('doc:state', (_e, dirty, title) => {
@@ -148,6 +214,10 @@ function buildMenu() {
         { type: 'separator' },
         item('&Close drawing', 'closeTab', 'CmdOrCtrl+W'),
         { type: 'separator' },
+        item('&Print…', 'print', 'CmdOrCtrl+P'),
+        item('Page set&up…', 'pageSetup'),
+        item('Convert to P&DF…', 'pdf'),
+        { type: 'separator' },
         { role: 'recentDocuments', visible: process.platform !== 'win32' },
         { label: 'E&xit', role: 'quit' },
       ],
@@ -175,6 +245,10 @@ function buildMenu() {
         { role: 'togglefullscreen' },
         ...(DEV_URL || !app.isPackaged ? [{ type: 'separator' }, { role: 'reload' }, { role: 'toggleDevTools' }] : []),
       ],
+    },
+    {
+      label: '&Tools',
+      submenu: [item('&Options…', 'options')],
     },
     {
       label: '&Help',

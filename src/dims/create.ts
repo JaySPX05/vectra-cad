@@ -27,6 +27,8 @@ export type DimSpec = (
   textHeight?: number;
   /** Label height follows the measured value (recomputed on every regeneration) */
   dynamic?: DynText;
+  /** Radius/diameter: label centred on the dimension line instead of at `textPos` */
+  centreText?: boolean;
   /** Style overrides by variable name (the Dimension Style Manager's "Override"), stored as DSTYLE XDATA */
   overrides?: Record<string, VarValue>;
 };
@@ -165,8 +167,8 @@ function dimensionRecord(doc: DxfDocument, spec: DimSpec, ucs: Ucs, props: NewPr
       const q2: Vec3 = [2 * c[0] - q[0], 2 * c[1] - q[1], 2 * c[2] - q[2]];
       defs = pt(10, spec.kind === 'radius' ? c : q2);
       sub = [...S(spec.kind === 'radius' ? 'AcDbRadialDimension' : 'AcDbDiametricDimension'), ...pt(15, q), group(40, 0)];
-      // with DIMTIX the click only sets the line's direction; the label is centred on it
-      if (!Number(spec.overrides?.DIMTIX ?? st.v.DIMTIX)) userText = ocs(tp);
+      // the label goes where it was placed (dragged), with the line running out to it
+      if (!spec.centreText) userText = ocs(tp);
       break;
     }
     case 'angular3':

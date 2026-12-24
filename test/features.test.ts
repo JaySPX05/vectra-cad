@@ -121,13 +121,13 @@ describe('VIEWRES', () => {
 describe('dimension labels', () => {
   it('with DIMTIX a diameter label sits at the centre, a radius label halfway along the line', () => {
     const { ed } = fresh();
-    const dia = ed.addDimension({ kind: 'diameter', center: [0, 0, 0], radius: 20, textPos: [60, 30, 0], overrides: { DIMTIX: 1 } }, Ucs.WORLD, props);
+    const dia = ed.addDimension({ kind: 'diameter', center: [0, 0, 0], radius: 20, textPos: [60, 30, 0], centreText: true, overrides: { DIMTIX: 1 } }, Ucs.WORLD, props);
     expect(dia.num(70, 0) & 128).toBe(0);
     expect(Math.hypot(...(dia.point(11).slice(0, 2) as [number, number]))).toBeLessThan(5);
-    const rad = ed.addDimension({ kind: 'radius', center: [0, 0, 0], radius: 20, textPos: [60, 0, 0], overrides: { DIMTIX: 1 } }, Ucs.WORLD, props);
+    const rad = ed.addDimension({ kind: 'radius', center: [0, 0, 0], radius: 20, textPos: [60, 0, 0], centreText: true, overrides: { DIMTIX: 1 } }, Ucs.WORLD, props);
     expect(rad.point(11)[0]).toBeCloseTo(10, 0);
-    // without DIMTIX the label stays where it was placed (AutoCAD's default)
-    const free = ed.addDimension({ kind: 'radius', center: [0, 0, 0], radius: 20, textPos: [60, 0, 0] }, Ucs.WORLD, props);
+    // by default the label stays where it was placed, even with DIMTIX (the commands do this)
+    const free = ed.addDimension({ kind: 'radius', center: [0, 0, 0], radius: 20, textPos: [60, 0, 0], overrides: { DIMTIX: 1 } }, Ucs.WORLD, props);
     expect(free.num(70, 0) & 128).toBe(128);
     expect(free.point(11)[0]).toBeCloseTo(60, 6);
   });

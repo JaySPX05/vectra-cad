@@ -13,7 +13,9 @@ const dwgPath = join(work, 'house plan 2018.dwg'); // a space in the name, like 
 copyFileSync('public/samples/ucs_dims.dxf', dxfPath);
 copyFileSync('public/samples/public/example_2018.dwg', dwgPath);
 
-const launch = (file) => electron.launch(exe ? { executablePath: exe, args: [file] } : { args: ['.', file] });
+// its own profile: an installed Vectra CAD that is already open would otherwise take the file (single instance)
+const profile = `--user-data-dir=${join(work, 'profile')}`;
+const launch = (file) => electron.launch(exe ? { executablePath: exe, args: [file, profile] } : { args: ['.', file, profile] });
 const errors = [];
 /** Poll a page condition (the app's CSP forbids eval, which page.waitForFunction relies on). */
 async function poll(page, fn, arg, timeout = 30000) {
@@ -72,7 +74,7 @@ console.log('saved in place:', saved.includes('DIMENSION'), '| title', await pag
 // launch a second copy directly (as Explorer does); it hands the file to the running window and exits
 const { spawn } = await import('node:child_process');
 const electronBin = exe ?? (await import('electron')).default;
-const child = spawn(electronBin, exe ? [dwgPath] : ['.', dwgPath], { stdio: 'ignore' });
+const child = spawn(electronBin, exe ? [dwgPath, profile] : ['.', dwgPath, profile], { stdio: 'ignore' });
 const exitCode = await new Promise((r) => child.on('exit', r));
 console.log('second instance exited with', exitCode);
 await poll(page, () => window.__app?.fileName === 'house plan 2018.dwg', undefined, 60000);
@@ -88,6 +90,23 @@ await page.keyboard.press('Control+s');
 await poll(page, () => window.__app.fileName.endsWith('.dxf'), undefined, 10000);
 console.log('Save As default:', await appE.evaluate(() => globalThis.__lastSaveDefault));
 console.log('wrote', existsSync(join(work, 'house plan 2018 converted.dxf')) ? 'house plan 2018 converted.dxf' : 'NOTHING');
+
+// 5b) Open starts in the folder used last; Convert to PDF writes a real PDF
+await appE.evaluate(({ dialog }) => {
+  dialog.showOpenDialog = async (_w, opts) => { globalThis.__lastOpenDefault = opts.defaultPath; return { canceled: true, filePaths: [] }; };
+});
+await page.keyboard.press('Control+o');
+await page.waitForTimeout(500);
+console.log('Open starts in:', await appE.evaluate(() => globalThis.__lastOpenDefault));
+const pdfPath = join(work, 'plot test.pdf');
+await appE.evaluate(({ dialog }, target) => {
+  dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+}, pdfPath);
+await page.evaluate(() => window.__app && document.querySelector('[data-cmd=EXPORTPDF]')?.dispatchEvent(new MouseEvent('click')));
+await page.locator('.ps-modal button', { hasText: 'Save as PDF' }).click();
+await poll(page, () => [...document.querySelectorAll('.cmd-line')].some((l) => /\.pdf/.test(l.textContent)), undefined, 30000);
+const pdfHead = existsSync(pdfPath) ? readFileSync(pdfPath).subarray(0, 5).toString('latin1') : 'missing';
+console.log('PDF written:', pdfHead === '%PDF-' ? `yes (${(readFileSync(pdfPath).length / 1024).toFixed(0)} KB)` : pdfHead);
 
 // 6) closing with unsaved changes asks first (stub answers "Don't Save")
 for (const t of ['LINE', '0,0', '10,10', '']) { await page.keyboard.type(t); await page.keyboard.press('Enter'); await page.waitForTimeout(80); }

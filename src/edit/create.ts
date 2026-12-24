@@ -19,7 +19,7 @@ type P2 = [number, number];
  * R13+ needs a handle, an owner (the *Model_Space block record) and subclass markers;
  * R12 has neither markers nor (usually) handles.
  */
-function make(doc: DxfDocument, type: string, subclass: string | null, body: Group[], props: NewProps, extraSub: Group[] = []): DxfRecord {
+export function make(doc: DxfDocument, type: string, subclass: string | null, body: Group[], props: NewProps, extraSub: Group[] = []): DxfRecord {
   const gs: Group[] = [];
   const modern = doc.isModern;
   if (doc.usesHandles) gs.push(group(5, doc.newHandle()));

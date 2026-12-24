@@ -16,6 +16,10 @@ export interface DesktopBridge {
   closeConfirmed(): void;
   onFileOpened(cb: (f: DrawingFile) => void): void;
   onMenu(cb: (name: string) => void): void;
+  /** Print a page image (PNG data URL) of w x h mm with the system print dialog; false if cancelled. */
+  printImage(url: string, w: number, h: number): Promise<boolean>;
+  /** Save a page image as a PDF (Save dialog); resolves the path, or null if cancelled. */
+  savePdf(url: string, w: number, h: number, suggestedPath: string): Promise<string | null>;
 }
 
 export const desktop: DesktopBridge | null = (window as unknown as { vectra?: DesktopBridge }).vectra ?? null;

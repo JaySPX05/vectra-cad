@@ -22,28 +22,29 @@ import { getViewRes } from '../geom/tessellate';
 import { stretchEntity } from '../edit/stretch';
 import { buildDimension } from '../dims/build';
 import { STANDARD_LINETYPES } from '../model/linetypes';
+import { MORE_COMMANDS } from './commands-modify';
 
 const DEG = Math.PI / 180;
 
 type CommandFn = (app: App, cl: CommandLine) => Promise<void>;
 
-interface CommandDef {
+export interface CommandDef {
   name: string;
   aliases: string[];
   help: string;
   run: CommandFn;
 }
 
-const fmt = (v: number) => (Math.abs(v) >= 1e6 || (Math.abs(v) < 1e-4 && v !== 0) ? v.toExponential(4) : +v.toFixed(4) + '');
+export const fmt = (v: number) => (Math.abs(v) >= 1e6 || (Math.abs(v) < 1e-4 && v !== 0) ? v.toExponential(4) : +v.toFixed(4) + '');
 
 // ---- preview helpers -----------------------------------------------------------------------
-const previewStyle: Style = { color: 'fg', linetype: null, ltScale: 1, lineweight: 0 };
+export const previewStyle: Style = { color: 'fg', linetype: null, ltScale: 1, lineweight: 0 };
 /** Preview polyline from UCS points. */
-const pline = (ucs: Ucs, pts: P2[], closed = false): Prim3 => ({ k: 'line', pts: pts.flatMap((p) => ucs.toWcs(p)), closed, style: previewStyle });
+export const pline = (ucs: Ucs, pts: P2[], closed = false): Prim3 => ({ k: 'line', pts: pts.flatMap((p) => ucs.toWcs(p)), closed, style: previewStyle });
 const circlePrim = (ucs: Ucs, c: P2, r: number): Prim3 => pline(ucs, circlePoints([c[0], c[1], 0], r).map((p) => [p[0], p[1]] as P2), true);
 
 /** Preview of selected entities transformed by `t` (capped for responsiveness). */
-function transformedPreview(app: App, recs: DxfRecord[], t: Similarity): Prim3[] {
+export function transformedPreview(app: App, recs: DxfRecord[], t: Similarity): Prim3[] {
   const copies: DxfRecord[] = [];
   for (const r of recs.slice(0, 300)) {
     if (!canTransform(r)) continue;
@@ -81,9 +82,9 @@ function arc3(a: P2, b: P2, c: P2): { c: P2; r: number; s: number; e: number } |
   return cross > 0 ? { ...k, s: ang(a), e: ang(c) } : { ...k, s: ang(c), e: ang(a) };
 }
 
-const isPoint = (v: unknown): v is P2 => Array.isArray(v);
+export const isPoint = (v: unknown): v is P2 => Array.isArray(v);
 
-async function needPoint(app: App, msg: string, opts: Parameters<App['getPoint']>[1] = {}): Promise<P2> {
+export async function needPoint(app: App, msg: string, opts: Parameters<App['getPoint']>[1] = {}): Promise<P2> {
   for (;;) {
     const v = await app.getPoint(msg, opts);
     if (isPoint(v)) return v;
@@ -91,7 +92,7 @@ async function needPoint(app: App, msg: string, opts: Parameters<App['getPoint']
   }
 }
 
-function props(app: App) {
+export function props(app: App) {
   return { layer: app.currentLayer, color: app.currentColor, linetype: app.currentLinetype };
 }
 
@@ -725,30 +726,59 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'STRETCH', aliases: ['S'], help: 'Stretch: select by crossing window; points inside move, objects fully inside move whole',
+    name: 'STRETCH', aliases: ['S'], help: 'Stretch (like ZWCAD): crossing windows select; points inside move, objects fully inside or picked move whole',
     async run(app) {
-      const c1 = await needPoint(app, 'Select objects to stretch by crossing-window: specify first corner');
-      const c2 = await needPoint(app, 'Specify opposite corner', { preview: (p) => [pline(app.ucs, [c1, [p[0], c1[1]], p, [c1[0], p[1]]], true)] });
-      const lo = [Math.min(c1[0], c2[0]), Math.min(c1[1], c2[1])], hi = [Math.max(c1[0], c2[0]), Math.max(c1[1], c2[1])];
-      const eps = 1e-9 * Math.max(1, hi[0] - lo[0], hi[1] - lo[1]);
-      const inside = (p: Vec3) => {
-        const u = app.ucs.fromWcs(p);
-        return u[0] >= lo[0] - eps && u[0] <= hi[0] + eps && u[1] >= lo[1] - eps && u[1] <= hi[1] + eps;
+      app.clearSelection();
+      app.log('Select objects to stretch by crossing-window...');
+      // camera-space crossing windows, and objects picked one by one (those move whole)
+      const rects: [number, number, number, number][] = [];
+      const whole = new Set<DxfRecord>();
+      const found = new Set<DxfRecord>();
+      const cam = (p: P2) => project(app.scene.rot, app.ucs.toWcs(p));
+      for (;;) {
+        const c1 = await app.getPoint(`Select objects${found.size ? ` (${found.size} found, Enter to finish)` : ''}`, { allowEmpty: true, noSnap: true });
+        if (c1 === null) break;
+        if (!isPoint(c1)) continue;
+        const q = cam(c1);
+        const hit = app.scene.pick(q[0], q[1], 5 / app.view.s);
+        if (hit) {
+          whole.add(hit.rec);
+          found.add(hit.rec);
+        } else {
+          const c2 = await needPoint(app, 'Specify opposite corner', { boxFrom: c1, crossing: true, noSnap: true });
+          const a = cam(c1), b = cam(c2);
+          const box: [number, number, number, number] = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+          rects.push(box);
+          const n = found.size;
+          for (const g of app.scene.inRect(box, true)) found.add(g.rec);
+          app.log(`${found.size - n} found`);
+        }
+        app.select([...found], 'replace');
+      }
+      const recs = [...found];
+      if (!recs.length) return app.log('Nothing selected.', 'warn');
+      const inRects = (p: Vec3) => {
+        const q = project(app.scene.rot, p);
+        return rects.some((b) => q[0] >= b[0] && q[0] <= b[2] && q[1] >= b[1] && q[1] <= b[3]);
       };
-      // candidates: everything the window crosses (camera-space box of its corners)
-      const cams = [c1, c2, [c1[0], c2[1]] as P2, [c2[0], c1[1]] as P2].map((p) => project(app.scene.rot, app.ucs.toWcs(p)));
-      const box: [number, number, number, number] = [Math.min(...cams.map((c) => c[0])), Math.min(...cams.map((c) => c[1])), Math.max(...cams.map((c) => c[0])), Math.max(...cams.map((c) => c[1]))];
-      const recs = app.scene.inRect(box, true).map((g) => g.rec);
-      if (!recs.length) return app.log('Nothing found in the window.', 'warn');
-      app.select(recs, 'replace');
-      app.log(`${recs.length} found`);
+      const inside = (p: Vec3, r: DxfRecord) => whole.has(r) || inRects(p);
       try {
-        const base = await needPoint(app, 'Specify base point');
-        const to = await needPoint(app, 'Specify second point', {
-          base, preview: (p) => stretchPreview(app, recs, inside, base, p),
-        });
-        const d = app.ucs.dirToWcs([to[0] - base[0], to[1] - base[1], 0]);
-        const n = app.editor.stretch(recs, inside, d[0], d[1]);
+        const base = await app.getPoint('Specify base point or [Displacement] <Displacement>', { keywords: ['Displacement'], allowEmpty: true });
+        let d: P2;
+        if (!isPoint(base)) {
+          const v = await needPoint(app, 'Specify displacement <0,0>', {
+            base: [0, 0], preview: (p) => stretchPreview(app, recs, inside, [0, 0], p),
+          });
+          d = v;
+        } else {
+          // the objects follow the cursor (drag) until the second point is clicked or typed
+          const to = await app.getPoint('Specify second point or <use first point as displacement>', {
+            base, allowEmpty: true, preview: (p) => stretchPreview(app, recs, inside, base, p),
+          });
+          d = isPoint(to) ? [to[0] - base[0], to[1] - base[1]] : base;
+        }
+        const w = app.ucs.dirToWcs([d[0], d[1], 0]);
+        const n = app.editor.stretch(recs, inside, w[0], w[1]);
         app.log(`Stretched ${n.stretched}, moved ${n.moved} object(s).`);
       } finally {
         app.clearSelection();
@@ -818,7 +848,7 @@ const COMMANDS: CommandDef[] = [
   {
     name: 'HELP', aliases: ['?'], help: 'List commands',
     async run(app) {
-      for (const c of COMMANDS) app.log(`${c.name.padEnd(10)} ${c.aliases.length ? '(' + c.aliases.join(', ') + ') ' : ''}— ${c.help}`);
+      for (const c of [...COMMANDS, ...MORE_COMMANDS]) app.log(`${c.name.padEnd(10)} ${c.aliases.length ? '(' + c.aliases.join(', ') + ') ' : ''}— ${c.help}`);
       app.log('Point input: click, x,y  @dx,dy  @dist<angle  or a distance along the cursor direction. F3 snap, F8 ortho, Esc cancel, Enter/Space/right-click repeat or finish.');
     },
   },
@@ -887,13 +917,13 @@ const segDist3 = (p: Vec3, a: Vec3, b: Vec3) => {
 };
 
 // ---- dimension helpers ------------------------------------------------------------------------
-const W = (app: App, p: P2): Vec3 => app.ucs.toWcs(p);
+export const W = (app: App, p: P2): Vec3 => app.ucs.toWcs(p);
 
 /** ACI colour as AutoCAD names it on the command line. */
 export const aciName = (n: number) => (n === 256 ? 'BYLAYER' : n === 0 ? 'BYBLOCK' : String(n));
 
 /** STRETCH preview: copies of the objects with the points inside the window moved from `base` to `p`. */
-function stretchPreview(app: App, recs: DxfRecord[], inside: (p: Vec3) => boolean, base: P2, p: P2): Prim3[] {
+function stretchPreview(app: App, recs: DxfRecord[], inside: (p: Vec3, r: DxfRecord) => boolean, base: P2, p: P2): Prim3[] {
   const d = app.ucs.dirToWcs([p[0] - base[0], p[1] - base[1], 0]);
   const out: DxfRecord[] = [];
   for (const r of recs.slice(0, 300)) {
@@ -901,7 +931,7 @@ function stretchPreview(app: App, recs: DxfRecord[], inside: (p: Vec3) => boolea
     const dim = r.type === 'DIMENSION';
     if (dim) c.set(2, '*PREVIEW'); // never touch the real dimension block
     try {
-      if (stretchEntity(c, inside, d[0], d[1], app.doc) === 'none') continue;
+      if (stretchEntity(c, (q) => inside(q, r), d[0], d[1], app.doc) === 'none') continue;
       if (dim) out.push(...(buildDimension(app.doc, c, dimStyleFor(app.doc, c))?.entities ?? []));
       else out.push(c);
     } catch {
@@ -961,14 +991,15 @@ function dimSizing(app: App): Pick<DimSpec, 'scale' | 'textHeight' | 'dynamic' |
 }
 
 /**
- * New dimensions get their label aligned with the dimension line (DIMTIH/DIMTOH off) and kept in its
- * middle (DIMTIX on), saved as DSTYLE overrides only where the current style differs.
+ * New dimensions get their label aligned with the dimension line (DIMTIH/DIMTOH off), kept in its
+ * middle (DIMTIX on) and set in the line (DIMTAD 0), saved as DSTYLE overrides only where the current style differs.
  */
 function labelOverrides(app: App): Record<string, number> {
   if (!app.dimLabelCentred) return {};
   const v = dimStyleFor(app.doc, new DxfRecord('DIMENSION', [])).v;
   const out: Record<string, number> = {};
-  for (const [k, want] of Object.entries({ DIMTIH: 0, DIMTOH: 0, DIMTIX: 1 })) if ((Number(v[k]) || 0) !== want) out[k] = want;
+  // DIMTAD 0: the label sits in the dimension line, which runs from each arrow up to it
+  for (const [k, want] of Object.entries({ DIMTIH: 0, DIMTOH: 0, DIMTIX: 1, DIMTAD: 0 })) if ((Number(v[k]) || 0) !== want) out[k] = want;
   return out;
 }
 
@@ -1083,7 +1114,7 @@ function report(app: App, skipped: string[]) {
 }
 
 const LOOKUP = new Map<string, CommandDef>();
-for (const c of COMMANDS) {
+for (const c of [...COMMANDS, ...MORE_COMMANDS]) {
   LOOKUP.set(c.name, c);
   for (const a of c.aliases) LOOKUP.set(a, c);
 }
@@ -1179,7 +1210,9 @@ export class CommandLine {
     }
     this.print(`${p.message}: ${raw}`, 'echo');
     if (p.kind === 'entity') {
-      if (!text && p.allowEmpty) this.app.answer(null);
+      const kw = text && p.keywords?.find((k) => k.toUpperCase().startsWith(text.toUpperCase()) || k[0].toUpperCase() === text.toUpperCase());
+      if (kw) this.app.answer(kw);
+      else if (!text && p.allowEmpty) this.app.answer(null);
       else this.print('Pick an object in the drawing.', 'warn');
       return;
     }
@@ -1267,4 +1300,4 @@ export class CommandLine {
   }
 }
 
-export const COMMAND_NAMES = COMMANDS.map((c) => c.name);
+export const COMMAND_NAMES = [...COMMANDS, ...MORE_COMMANDS].map((c) => c.name);

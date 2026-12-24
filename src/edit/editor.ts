@@ -21,6 +21,21 @@ const isDimension = (r: DxfRecord) => r.type === 'DIMENSION';
  * All drawing modifications go through here: each runs as an undoable transaction
  * on the DxfDocument, then the affected entities are regenerated in the Scene.
  */
+/** Helpers handed to Editor.change: every change goes through them so undo captures it. */
+export interface ChangeKit {
+  tx: Tx;
+  doc: DxfDocument;
+  /** Record the entity's state before changing it (and regenerate it afterwards). */
+  touch(r: DxfRecord): DxfRecord;
+  /** Add a new entity to model space. */
+  add(r: DxfRecord): DxfRecord;
+  remove(r: DxfRecord): void;
+  /** Deep copy with fresh handles (not yet added). */
+  clone(r: DxfRecord): DxfRecord;
+  /** Rebuild a dimension's graphics from its definition points. */
+  regen(r: DxfRecord): void;
+}
+
 export class Editor {
   history = new History();
   /** Top-level entities whose geometry must be regenerated after a tx. */
@@ -116,6 +131,38 @@ export class Editor {
     });
   }
 
+  /**
+   * A general edit as one undo step: `fn` gets helpers to change (touch), add, remove and copy entities.
+   */
+  change<T>(label: string, fn: (k: ChangeKit) => T): T {
+    return this.run(label, (tx, dirty) => {
+      const kit: ChangeKit = {
+        tx,
+        doc: this.doc,
+        touch: (r) => {
+          this.touchEntity(tx, r);
+          dirty.add(r);
+          return r;
+        },
+        add: (r) => {
+          tx.touchArray(this.doc.entities).push(r);
+          dirty.add(r);
+          return r;
+        },
+        remove: (r) => {
+          const a = tx.touchArray(this.doc.entities);
+          const i = a.indexOf(r);
+          if (i >= 0) a.splice(i, 1);
+        },
+        clone: (r) => cloneEntity(this.doc, r, tx),
+        regen: (r) => {
+          if (isDimension(r)) regenDimension(this.doc, r, tx);
+        },
+      };
+      return fn(kit);
+    });
+  }
+
   erase(recs: DxfRecord[]) {
     const kill = new Set(recs);
     this.run('Erase', (tx) => {
@@ -199,12 +246,12 @@ export class Editor {
   }
 
   /** STRETCH: move the points of `recs` that are `inside` the crossing window by (dx, dy) WCS. */
-  stretch(recs: DxfRecord[], inside: (p: Vec3) => boolean, dx: number, dy: number): { moved: number; stretched: number } {
+  stretch(recs: DxfRecord[], inside: (p: Vec3, r: DxfRecord) => boolean, dx: number, dy: number): { moved: number; stretched: number } {
     const n = { moved: 0, stretched: 0 };
     this.run('Stretch', (tx, dirty) => {
       for (const r of recs) {
         this.touchEntity(tx, r);
-        const res = stretchEntity(r, inside, dx, dy, this.doc);
+        const res = stretchEntity(r, (p) => inside(p, r), dx, dy, this.doc);
         if (res === 'none') continue;
         n[res]++;
         if (res === 'stretched' && isDimension(r)) regenDimension(this.doc, r, tx);

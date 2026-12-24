@@ -194,10 +194,15 @@ const ribbon = buildRibbon([
   {
     id: 'home', label: 'Home', groups: [
       ribbonGroup('Draw', B('LINE', 'Line', 'Line (L)'), B('PLINE', 'Polyline', 'Polyline (PL)'), B('CIRCLE', 'Circle', 'Circle (C)'),
-        B('ARC', 'Arc', 'Arc through 3 points (A)'), B('RECTANG', 'Rectangle', 'Rectangle (REC)'), B('TEXT', 'Text', 'Single-line text (DT)')),
+        B('ARC', 'Arc', 'Arc through 3 points (A)'), B('RECTANG', 'Rectangle', 'Rectangle (REC)'), B('SPLINE', 'Spline', 'Smooth curve through points (SPL)'),
+        B('POINT', 'Points', 'Multiple points (PO)'), B('HATCH', 'Hatch', 'Fill an area with a pattern (H)'), B('TEXT', 'Text', 'Single-line text (DT)')),
       ribbonGroup('Modify', B('MOVE', 'Move', 'Move (M)'), B('COPY', 'Copy', 'Copy (CO)'), B('ROTATE', 'Rotate', 'Rotate (RO)'),
-        B('SCALE', 'Scale', 'Scale (SC)'), B('STRETCH', 'Stretch', 'Stretch: crossing window (S)'), B('ERASE', 'Erase', 'Erase (E)')),
+        B('SCALE', 'Scale', 'Scale (SC)'), B('STRETCH', 'Stretch', 'Stretch: crossing windows (S)'), B('MIRROR', 'Mirror', 'Mirror (MI)'),
+        B('OFFSET', 'Offset', 'Offset (O)'), B('ARRAY', 'Array', 'Rectangular or polar array (AR)'), B('ALIGN', 'Align', 'Align (AL)'),
+        B('TRIM', 'Trim', 'Trim (TR)'), B('EXTEND', 'Extend', 'Extend (EX)'), B('FILLET', 'Fillet', 'Fillet (F)'),
+        B('EXPLODE', 'Explode', 'Explode (X)'), B('PEDIT', 'Edit polyline', 'Edit polyline: close, open, join, width (PE)'), B('ERASE', 'Erase', 'Erase (E)')),
       propertiesGroup(app),
+      ribbonGroup('Utilities', B('QSELECT', 'Quick select', 'Select by object type and property (QSELECT)'), B('OPTIONS', 'Options…', 'Options (OP)')),
     ],
   },
   {
@@ -207,17 +212,32 @@ const ribbon = buildRibbon([
         B('DIMANGULAR', 'Angular', 'Angular dimension (DAN)'), B('DIMORDINATE', 'Ordinate', 'Ordinate dimension (DOR)')),
       ribbonGroup('Labels', labelT.el, B('DIMTEDIT', 'Centre text', 'Move labels of selected dimensions back to the middle (DIMTEDIT)'),
         B('DIMEDIT', 'Edit text…', 'Change the label text (DIMEDIT)')),
+      ribbonGroup('Leaders & marks', B('MLEADER', 'Leader', 'Leader with text (MLD)'), B('CENTERMARK', 'Center mark', 'Centre lines on circles and arcs (CM)')),
       ribbonGroup('Size & style', B('DIMTXT', 'Height…', 'Label height (DIMTXT)'), B('DIMDYN', 'Dynamic…', 'Dynamic label height (DIMDYN)'),
         B('DIMSCALE', 'Scale…', 'Dimension scale (DIMSCALE)'), B('DIMSTYLE', 'Style…', 'Dimension Style Manager (D)')),
       ribbonGroup('Measure', B('DIST', 'Distance', 'Distance between two points (DI)'), B('ID', 'Point', 'Coordinates of a point (ID)')),
     ],
   },
   {
+    id: 'insert', label: 'Insert', groups: [
+      ribbonGroup('Block', B('BLOCK', 'Create block', 'Make a named block from objects (B)'), B('INSERT', 'Insert block', 'Insert a block (I)'),
+        B('EXPLODE', 'Explode', 'Break a block back into its objects (X)')),
+    ],
+  },
+  {
     id: 'view', label: 'View', groups: [
-      ribbonGroup('Views', viewSel, styleSel, orbitBtn, h('button.tbtn', { title: 'Zoom extents (double-click wheel)', onclick: () => app.zoomExtents() }, 'Extents')),
+      ribbonGroup('Navigate', B('PAN', 'Pan', 'Pan mode: drag to move the view (P)'), h('button.tbtn', { title: 'Zoom extents (double-click wheel)', onclick: () => app.zoomExtents() }, 'Extents'),
+        orbitBtn, B('REGEN', 'Regen', 'Regenerate the drawing (RE)')),
+      ribbonGroup('Views', viewSel, styleSel),
       ribbonGroup('Coordinates', ucsSel, B('UCSICON', 'UCS icon…', 'UCS icon: on, off, at origin (UCSICON)')),
       ribbonGroup('Display', cursorF.el, viewresF.el),
       ribbonGroup('Panels', leftT.el, propsT.el),
+    ],
+  },
+  {
+    id: 'output', label: 'Output', groups: [
+      ribbonGroup('Print', B('PLOT', 'Print…', 'Print the drawing (Ctrl+P)'), B('PAGESETUP', 'Page setup…', 'Paper, area, scale and colours (PAGESETUP)'),
+        B('EXPORTPDF', 'Convert to PDF…', 'Save the drawing as a PDF file (EXPORTPDF)')),
     ],
   },
 ]);
@@ -398,6 +418,7 @@ window.addEventListener('keydown', (e) => {
   if (mod && k.toLowerCase() === 's') { e.preventDefault(); app.save(e.shiftKey); return; }
   if (mod && k.toLowerCase() === 'o') { e.preventDefault(); openDialog(); return; }
   if (mod && k.toLowerCase() === 'n') { e.preventDefault(); app.newDocument(); return; }
+  if (mod && k.toLowerCase() === 'p') { e.preventDefault(); cmd.run('PLOT'); return; }
   if (mod && k.toLowerCase() === 'w') { e.preventDefault(); void app.closeTab(); return; }
   if (mod && k === 'Tab') { e.preventDefault(); const n = app.tabList.length; app.switchTab((app.activeTab + (e.shiftKey ? n - 1 : 1)) % n); return; }
   if (mod && k.toLowerCase() === 'a') { e.preventDefault(); cmd.run('SELECTALL'); return; }
@@ -421,6 +442,8 @@ app.onDocument.push(() => {
   // keep toolbar toggles honest after loads
   snapT.sync(); orthoT.sync(); lwT.sync();
 });
+// Options can change these too
+app.onView.push(() => { snapT.sync(); orthoT.sync(); lwT.sync(); themeT.sync(); });
 
 /** Open: the native dialog in the desktop app, the browser file picker otherwise. */
 async function openDialog() {
@@ -443,6 +466,10 @@ if (desktop) {
       case 'saveThenClose': if (await app.saveAll()) desktop!.closeConfirmed(); return;
       case 'new': return app.newDocument();
       case 'closeTab': return void app.closeTab();
+      case 'print': return cmd.run('PLOT');
+      case 'pdf': return cmd.run('EXPORTPDF');
+      case 'pageSetup': return cmd.run('PAGESETUP');
+      case 'options': return cmd.run('OPTIONS');
       case 'undo': return cmd.run('UNDO');
       case 'redo': return cmd.run('REDO');
       case 'selectAll': return cmd.run('SELECTALL');

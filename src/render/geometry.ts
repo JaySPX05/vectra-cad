@@ -1,3 +1,4 @@
+import { readDimOverrides } from '../dims/style';
 import { DxfRecord, type Vec3 } from '../dxf/record';
 import type { DxfDocument } from '../model/database';
 import { apply, applyDir, cross, type Mat, mul, norm, ocsToWcs, rotateZ, scale, translate, DEG, ocsAxes } from '../geom/ocs';
@@ -354,7 +355,9 @@ const BUILDERS: Record<string, Builder> = {
     const pts = vertices(r, 10);
     push(out, polyPrim(ctx.m, pts, false, st));
     if (r.num(71, 1) && pts.length >= 2) {
-      const size = env.doc.headerNum('$DIMASZ', 0.18) * (env.doc.headerNum('$DIMSCALE', 1) || 1);
+      // a DSTYLE DIMASZ override (leaders made by MLEADER) wins over the drawing default
+      const ov = Number(readDimOverrides(r).get(41));
+      const size = ov > 0 ? ov : env.doc.headerNum('$DIMASZ', 0.18) * (env.doc.headerNum('$DIMSCALE', 1) || 1);
       arrowHead(out, ctx.m, pts[0], pts[1], size, st);
     }
   },

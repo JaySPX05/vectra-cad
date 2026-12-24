@@ -1,4 +1,6 @@
-import type { LibreDwgEx } from '@mlightcad/libredwg-web';
+import type { LibreDwg, LibreDwgEx } from '@mlightcad/libredwg-web';
+
+type MainModule = Parameters<typeof LibreDwg.createByWasmInstance>[0];
 import type { DxfRecord } from '../dxf/record';
 import type { DxfDocument } from '../model/database';
 
@@ -28,12 +30,33 @@ export function convertWithLibreDwg(lib: LibreDwgEx, bytes: Uint8Array): Uint8Ar
   const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   let out: Uint8Array | null;
   try {
-    out = lib.dwg_write_dxf(ab);
+    out = writeDxf(lib, ab);
   } catch (e) {
-    throw new DwgError(`LibreDWG could not read this ${DWG_VERSIONS[ver] ?? ver} drawing (${(e as Error).message}).`);
+    const msg = (e as Error).message;
+    const hint = /out of bounds|memory|allocation/i.test(msg) ? ' LibreDWG ran out of memory or hit something in this file it cannot decode.' : '';
+    throw new DwgError(`LibreDWG could not read this ${DWG_VERSIONS[ver] ?? ver} drawing (${msg}).${hint}`);
   }
   if (!out || out.length < 20) throw new DwgError(`LibreDWG could not convert this ${DWG_VERSIONS[ver] ?? ver} drawing.`);
   return out;
+}
+
+/** LibreDWG's error codes below this are warnings (bad CRC, unknown classes...); the DXF is still written. */
+const DWG_ERR_CRITICAL = 128;
+
+/**
+ * lib.dwg_write_dxf, except that non-critical errors, common in large real-world drawings, still
+ * return the DXF (the library's wrapper discards it for any non-zero code).
+ */
+function writeDxf(lib: LibreDwgEx, ab: ArrayBuffer): Uint8Array | null {
+  const mod = (lib as unknown as { wasmInstance: MainModule }).wasmInstance;
+  try {
+    mod.FS.writeFile('in.dwg', new Uint8Array(ab));
+    const err = mod.dwg_write_dxf('in.dwg', 'out.dxf');
+    if (err >= DWG_ERR_CRITICAL || !mod.FS.analyzePath('out.dxf', false).exists) return null;
+    return mod.FS.readFile('out.dxf');
+  } finally {
+    for (const f of ['in.dwg', 'out.dxf']) if (mod.FS.analyzePath(f, false).exists) mod.FS.unlink(f);
+  }
 }
 
 /**

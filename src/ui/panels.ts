@@ -322,7 +322,7 @@ export class PropertiesPanel {
     this.el.append(head);
     if (entity) {
       this.el.append(h('div.btn-row', h('button.btn.small', { onclick: () => app.zoomSelection() }, 'Zoom to object')));
-      this.el.append(...this.generalRows([entity]));
+      this.el.append(this.row('Object type', entity.type), ...this.generalRows([entity]));
       const geo = this.geometryRows(entity);
       if (geo.length) this.el.append(h('div.section-title', 'Geometry'), ...geo);
     }
@@ -490,7 +490,7 @@ export class PropertiesPanel {
       }
       case 'INSERT': {
         const blk = this.app.doc.block(r.str(2));
-        row('Block', r.str(2));
+        row('Block name', r.str(2));
         row('Insertion', pt(10));
         row('Scale', `${fmt(r.num(41, 1))}, ${fmt(r.num(42, 1))}, ${fmt(r.num(43, 1))}`);
         row('Rotation', fmt(r.num(50, 0)) + '°');

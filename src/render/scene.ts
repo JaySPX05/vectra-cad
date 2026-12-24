@@ -234,10 +234,12 @@ export class Scene {
   }
 
   // ---- picking -------------------------------------------------------------------
-  pick(x: number, y: number, tol: number): EntityGeom | null {
+  /** Nearest entity within `tol` (camera space); `only` limits it to entities a prompt accepts. */
+  pick(x: number, y: number, tol: number, only?: (r: DxfRecord) => boolean): EntityGeom | null {
     let best: EntityGeom | null = null;
     let bestD = tol;
     for (const g of this.query([x - tol, y - tol, x + tol, y + tol])) {
+      if (only && !only(g.rec)) continue;
       if (g.bbox && (x < g.bbox[0] - tol || x > g.bbox[2] + tol || y < g.bbox[1] - tol || y > g.bbox[3] + tol)) continue;
       for (const p of g.prims) {
         const d = primDistance(p, x, y);

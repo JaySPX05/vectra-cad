@@ -86,10 +86,10 @@ R13/R14 and AutoCAD 2000–2018 files work.
   (`@mlightcad/libredwg-web`) and converts the DWG to a DXF of the same version. Our lossless DXF pipeline then
   reads it, so viewing, inspecting and editing all work as usual (`src/dwg/`).
 - **Performance:** the converter runs in a Web Worker, a fresh one per file, so a large file doesn't freeze the page
-  and a crash can't affect the next file. The 10.8 MB `.wasm` (2.5 MB gzipped) is fetched only the first time a DWG is opened.
+  and a crash can't affect the next file. The 7.9 MB `.wasm` (2.1 MB gzipped) is fetched only the first time a DWG is opened.
 - **Saving** writes DXF (`name.dxf`, same AutoCAD version). DWG can't be written back.
 - **Known LibreDWG gaps:**
-  - In AutoCAD 2010+ files, tables come out empty. They're left out, with a warning.
+  - Very large or unusual drawings can still crash LibreDWG ("memory access out of bounds"); the error says so and nothing else is affected.
   - Pre-R13 DWG isn't supported.
   - ACIS solids are kept but not drawn, as with DXF.
 - **Licence:** LibreDWG is GPL-3.0, so this project is GPL-3.0 (`LICENSE`, `THIRD_PARTY_NOTICES.md`).
@@ -168,10 +168,10 @@ DIMPOST, and whether text sits above the line or centred in it (`src/dims/`).
 
 All of these, plus `DIST` and `ID`, are on the **Annotate** ribbon tab, in the Dimensions, Labels, Size & style and Measure groups.
 
-**Label placement.** New dimensions keep their label **aligned with the dimension line** and **in its middle**, even
-when the drawing's style says horizontal text or the label doesn't fit (DIMTIH/DIMTOH off, DIMTIX on, saved as
-per-dimension overrides so AutoCAD shows the same). For radius and diameter dimensions the click only gives the
-line's direction: the label sits halfway along a radius, or at the centre of a diameter. The Annotate tab's
+**Label placement.** New dimensions keep their label **aligned with the dimension line**, **in its middle** and **set
+in the line** (the line runs from each arrow up to the value), even when the drawing's style says otherwise
+(DIMTIH/DIMTOH off, DIMTIX on, DIMTAD 0, saved as per-dimension overrides so AutoCAD shows the same). Radius and
+diameter labels go where you drag them, with the line running out to the value. The Annotate tab's
 **Aligned & centred** toggle turns this off (remembered) for AutoCAD's own placement.
 - `DIMTEDIT` (DIMTED, Annotate → **Centre text**) puts the labels of selected dimensions back in the middle and keeps them there.
 - In Properties, a dimension's **Label direction** switches between aligned and horizontal, and **Centre on line** re-centres it.
@@ -291,6 +291,15 @@ The viewer also handles layers (on/off, freeze, colour), ACI and true colour, li
   CENTER, PHANTOM, DOT, DASHDOT, DIVIDE, BORDER) are listed under **Load** and are added to the drawing when used, in
   acadiso.lin sizes for metric drawings. **LT scale** is the drawing's `LTSCALE`.
 
+**Options** (`OPTIONS`): Display, Open and Save (save as AutoCAD 2000–2018 DXF, up or down, or convert the open
+drawing; units of new drawings), Drafting (snap modes, aperture), Selection (pickbox, grips, hover) and User Preferences.
+R12–R14 drawings keep their version. Saving down removes what the older version doesn't have (true colour before 2004,
+transparency before 2007) and warns about newer objects.
+
+**Printing.** `PAGESETUP` sets paper, orientation, area (extents, display or a picked window), fit or 1:N scale,
+monochrome and lineweights, with a preview. `PLOT` (Ctrl+P) prints through the system dialog; `EXPORTPDF` writes a PDF
+(in a browser: the print dialog's Save as PDF). The page is rendered at up to 600 dpi, so a PDF is an image, not vector lines.
+
 **Inspecting.**
 
 - Properties panel with computed geometry (length, area, radius…). It floats over the right edge of the drawing and opens
@@ -305,8 +314,14 @@ The viewer also handles layers (on/off, freeze, colour), ACI and true colour, li
 
 **Editing** (all undoable, and saved back to the file's own DXF version):
 
-- AutoCAD-style command line: `LINE PLINE RECTANG CIRCLE ARC TEXT MOVE COPY ROTATE SCALE STRETCH ERASE UNDO REDO ZOOM DIST ID LIST LAYER COLOR LINETYPE LTSCALE PROPERTIES REGEN VIEWRES CURSORSIZE HELP`.
-- `STRETCH` (S): pick a crossing window, then a base and second point. Endpoints, vertices and dimension definition
+- AutoCAD-style command line (`HELP` lists them all): `LINE PLINE RECTANG CIRCLE ARC SPLINE POINT HATCH TEXT MLEADER CENTERMARK MOVE COPY ROTATE SCALE STRETCH MIRROR OFFSET ARRAY ALIGN TRIM EXTEND FILLET EXPLODE PEDIT ERASE BLOCK INSERT QSELECT UNDO REDO ZOOM PAN DIST ID LIST LAYER COLOR LINETYPE LTSCALE PROPERTIES REGEN VIEWRES CURSORSIZE OPTIONS PAGESETUP PLOT EXPORTPDF`.
+- TRIM, EXTEND, FILLET, OFFSET, PEDIT and EXPLODE work on lines, arcs, circles and lightweight polylines (with arcs)
+  in the world XY plane. FILLET joins two lines. MIRROR keeps text readable (MIRRTEXT 0).
+- `HATCH`: pick a point inside a closed polyline or circle (the smallest one around it; closed shapes inside it
+  stay open), or Select closed objects. Hatches are not associative.
+- `MLEADER` writes a classic LEADER plus MTEXT, which every DXF program reads.
+- `STRETCH` (S), like ZWCAD: drag one or more crossing windows (a dashed green box) or click objects to take them whole,
+  press Enter, then a base point (or Displacement) and a second point while the objects follow the cursor. Endpoints, vertices and dimension definition
   points inside the window move; objects entirely inside move whole. Circles, text and blocks move when their centre or
   insertion point is inside. A stretched arc keeps its other end and its included angle.
 - `LTSCALE` (LTS) sets the global linetype scale. `VIEWRES` (1–20000, default 1000 = 128 segments per circle) sets how
@@ -337,6 +352,8 @@ The viewer also handles layers (on/off, freeze, colour), ACI and true colour, li
   - regenerating after modify;
   - exact undo.
   ezdxf reads every written style value back.
+- `test/modify.test.ts`: TRIM, EXTEND, FILLET, OFFSET, MIRROR, EXPLODE, PEDIT join, spline fit points, hatch read-back
+  and DXF version conversion.
 - `test/features.test.ts`: STRETCH (lines, polylines, arcs, circles, dimensions, undo), linetype loading and saving,
   LTSCALE, VIEWRES, centred radius/diameter labels and DIMTEDIT.
 - `test/edit.test.ts`: for every entity in every sample, transforming the *data* matches transforming the *rendered geometry*, and undo restores the file byte-for-byte.
@@ -356,7 +373,8 @@ The viewer also handles layers (on/off, freeze, colour), ACI and true colour, li
 - **ACIS solids** (REGION, 3DSOLID, BODY, SURFACE) and proxy entities are kept and saved, but not drawn.
 - **SHX fonts** are approximated with system fonts. Complex linetypes (embedded text and shapes) draw only their dashes.
 - **Dimensions** from other programs are moved, rotated and scaled with their block. They are regenerated only when their style is modified in the Dimension Style Manager, or when they are grip-edited.
-- **Commands not implemented:** OFFSET, TRIM, EXTEND, FILLET, HATCH creation and block editing.
+- **Commands not implemented:** CHAMFER, BREAK, LENGTHEN, block editing (BEDIT), associative hatches and true MLEADER objects.
+- **Printing** renders an image of the page; PDFs are not vector files.
 - **Dimensions:**
   - No baseline/continue, jogged or arc-length dimensions (their style settings are stored but unused).
   - No "Use for" child styles (e.g. `Standard$2` for radius only), sub-units, or "Scale dimensions to layout".

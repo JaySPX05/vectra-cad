@@ -17,4 +17,7 @@ contextBridge.exposeInMainWorld('vectra', {
   closeConfirmed: () => ipcRenderer.send('app:close-ok'),
   onFileOpened: (cb) => ipcRenderer.on('file:opened', (_e, f) => cb(f)),
   onMenu: (cb) => ipcRenderer.on('menu', (_e, name) => cb(name)),
+  /** Print / save as PDF a rendered page (PNG data URL, size in mm). */
+  printImage: (url, w, h) => ipcRenderer.invoke('print:image', url, w, h),
+  savePdf: (url, w, h, suggestedPath) => ipcRenderer.invoke('print:pdf', url, w, h, suggestedPath),
 });

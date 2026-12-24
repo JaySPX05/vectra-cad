@@ -23,6 +23,11 @@ export interface RenderOptions {
   hover: DxfRecord | null;
   /** How 3D faces are drawn; non-wireframe styles draw everything back to front. */
   visualStyle?: VisualStyle;
+  /** Printing: canvas pixels per CSS pixel (default the screen's), pixels per mm of lineweight, thinnest line, all black. */
+  pixelRatio?: number;
+  mmToPx?: number;
+  minLine?: number;
+  mono?: boolean;
 }
 
 export function worldToScreen(v: View, x: number, y: number): [number, number] {
@@ -169,13 +174,15 @@ export class Renderer {
     ctx.restore();
   }
 
+  private mono = false;
   css(c: Color): string {
-    return c === 'fg' ? this.fg : rgbToCss(c);
+    return c === 'fg' || this.mono ? this.fg : rgbToCss(c);
   }
 
   draw(scene: Scene, v: View, o: RenderOptions): void {
     const ctx = this.ctx;
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = o.pixelRatio ?? (window.devicePixelRatio || 1);
+    this.mono = !!o.mono;
     this.bg = o.dark ? '#212830' : '#ffffff';
     this.fg = o.dark ? '#ffffff' : '#000000';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -209,9 +216,10 @@ export class Renderer {
 
   private setStroke(st: Style, v: View, o: RenderOptions, mode: 'select' | 'hover' | null, worldWidth?: number, along = 0) {
     const ctx = this.ctx;
-    let lw = 1;
-    if (worldWidth !== undefined) lw = Math.max(1, worldWidth * v.s);
-    else if (o.lineweights) lw = Math.max(1, st.lineweight * MM_TO_PX);
+    const min = o.minLine ?? 1;
+    let lw = min;
+    if (worldWidth !== undefined) lw = Math.max(min, worldWidth * v.s);
+    else if (o.lineweights) lw = Math.max(min, st.lineweight * (o.mmToPx ?? MM_TO_PX));
     if (mode === 'hover') lw += 2;
     ctx.lineWidth = lw;
     ctx.strokeStyle = mode === 'select' ? '#3d9eff' : this.css(st.color);
@@ -291,7 +299,7 @@ export class Renderer {
         if (px < 1.2) {
           // too small to read: draw its baseline like AutoCAD's text "greeking"
           ctx.strokeStyle = mode === 'select' ? '#3d9eff' : this.css(p.style.color);
-          ctx.lineWidth = 1;
+          ctx.lineWidth = o.minLine ?? 1;
           ctx.setLineDash([]);
           ctx.beginPath();
           ctx.moveTo(te, tf);
@@ -312,7 +320,7 @@ export class Renderer {
         ctx.fillText(p.text, 0, 0);
         if (mode) {
           ctx.strokeStyle = '#3d9eff';
-          ctx.lineWidth = 1;
+          ctx.lineWidth = o.minLine ?? 1;
           ctx.setLineDash([3, 3]);
           ctx.strokeRect(0, -px, p.w * k, px * 1.3);
         }
@@ -338,7 +346,7 @@ export class Renderer {
           ctx.fill();
           // hairline in the fill colour hides anti-aliasing seams between neighbouring faces
           ctx.strokeStyle = ctx.fillStyle;
-          ctx.lineWidth = 1;
+          ctx.lineWidth = o.minLine ?? 1;
           ctx.setLineDash([]);
           ctx.stroke();
           if (style === 'shaded') break;
@@ -405,7 +413,7 @@ export class Renderer {
     ctx.save();
     ctx.clip(path, 'evenodd');
     ctx.strokeStyle = this.css(st.color);
-    ctx.lineWidth = o.lineweights ? Math.max(1, st.lineweight * MM_TO_PX) : 1;
+    ctx.lineWidth = o.lineweights ? Math.max(o.minLine ?? 1, st.lineweight * (o.mmToPx ?? MM_TO_PX)) : o.minLine ?? 1;
     ctx.lineCap = 'butt';
     const corners = [[minx, miny], [maxx, miny], [maxx, maxy], [minx, maxy]];
     for (const L of lines) {

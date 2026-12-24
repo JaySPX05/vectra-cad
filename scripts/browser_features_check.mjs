@@ -73,7 +73,7 @@ check((await ents('LWPOLYLINE')) === 1 && (await ents('DIMENSION')) === 1, 'the 
 check(await page.locator('.doctab.active .doctab-dirty').isVisible(), 'a modified drawing is marked • on its tab');
 
 // ---- STRETCH: crossing window over the right side ---------------------------------------------------------
-await type('STRETCH', '90,-30', '110,60', '0,0', '20,0');
+await type('STRETCH', '90,-30', '110,60', '', '0,0', '20,0'); // window, Enter ends selection, base, second point
 const after = await ev(() => {
   const a = window.__app;
   const pl = a.doc.entities.find((e) => e.type === 'LWPOLYLINE');
@@ -123,12 +123,12 @@ await type('CURSORSIZE', '5', 'VIEWRES', '1000');
 await type('CIRCLE', '200,0', '20', 'ZOOM', 'E');
 await type('DIMDIAMETER');
 await click([220, 0]);
-await click([212, 9]); // inside the circle: the click only gives the direction
+await click([212, 9]); // the label goes where it is placed
 const dia = await ev(() => {
   const d = window.__app.doc.entities.filter((e) => e.type === 'DIMENSION').at(-1);
   return { flags: d.num(70, 0), t: d.point(11) };
 });
-check(!(dia.flags & 128) && Math.hypot(dia.t[0] - 200, dia.t[1]) < 6, `diameter label centred on the circle (text at ${dia.t.map((v) => v.toFixed(1))})`);
+check((dia.flags & 128) !== 0 && Math.hypot(dia.t[0] - 212, dia.t[1] - 9) < 3, `diameter label sits where it was placed (text at ${dia.t.map((v) => v.toFixed(1))})`);
 // imperial drawing: its style keeps text horizontal; new dimensions still get aligned labels
 await page.selectOption('.toolbar-select', 'r12_legacy.dxf');
 await page.waitForTimeout(800);

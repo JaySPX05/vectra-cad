@@ -175,7 +175,7 @@ const PRIORITY: Record<SnapKind, number> = {
  * Best object snap within `tol` of the camera-space point (cx, cy). Candidates are world
  * points compared after projection, so snapping works in any view; the result is in WCS.
  */
-export function findSnap(scene: Scene, cx: number, cy: number, tol: number, exclude?: Set<DxfRecord>): SnapPoint | null {
+export function findSnap(scene: Scene, cx: number, cy: number, tol: number, exclude?: Set<DxfRecord>, modes?: ReadonlySet<SnapKind>): SnapPoint | null {
   const box: [number, number, number, number] = [cx - tol, cy - tol, cx + tol, cy + tol];
   const cands: SnapPoint[] = [];
   const near: EntityGeom[] = [];
@@ -199,6 +199,7 @@ export function findSnap(scene: Scene, cx: number, cy: number, tol: number, excl
   let best: SnapPoint | null = null;
   let bestScore = Infinity;
   for (const c of cands) {
+    if (modes && !modes.has(c.kind)) continue; // object snap modes turned off in Options
     const q = project(scene.rot, [c.x, c.y, c.z]);
     const d = Math.hypot(q[0] - cx, q[1] - cy);
     if (d > tol) continue;

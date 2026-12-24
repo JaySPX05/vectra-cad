@@ -23,8 +23,8 @@ describe('DWG via LibreDWG', () => {
       const dxf = await convert(new Uint8Array(readFileSync(join(samples, file))));
       const doc = parseDxf(dxf);
       expect(doc.version).toBe(ver);
-      // 2010+ tables come out as empty records; they're removed and counted
-      expect(repairLibreDwgDxf(doc).emptyTables).toBe(ver >= 'AC1024' ? 1 : 0);
+      // LibreDWG 0.8 wrote 2010+ tables as empty records (removed and counted); 0.10 no longer does
+      expect(repairLibreDwgDxf(doc).emptyTables).toBe(0);
       expect(doc.entities.some((e) => e.type === 'ACAD_TABLE' && !e.groups.length)).toBe(false);
       const scene = new Scene(doc);
       const reference = new Scene(parseDxf(new Uint8Array(readFileSync(join(samples, 'example_2018.dxf')))));
