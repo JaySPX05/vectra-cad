@@ -4,6 +4,26 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.6.0 — commands work like ZWCAD (phase 2: dimensions)
+
+Dimension commands follow ZWCAD 2026 step by step, with ZWCAD's options and shortcuts.
+
+- `DIMLINEAR` (DLI): first origin or `<select object>` (a line, an arc's ends, a circle's diameter, or a polyline segment), then `[Mtext/Text/Angle/Horizontal/Vertical/Rotated]`.
+- New `DIMROTATED`: the angle of the dimension line first, then the origins.
+- `DIMALIGNED` (DAL), `DIMRADIUS` (DRA), `DIMDIAMETER` (DDI), `DIMANGULAR` (DAN), `DIMORDINATE` (DOR): `[Mtext/Text/Angle]` (ordinate also `[Xdatum/Ydatum]`). Angle rotates the dimension text.
+- New `DIMARC` (DAR): arc length dimension of an arc or a polyline arc segment, `[Mtext/Text/Angle/Partial]`, with the arc symbol (DIMARCSYM). Written as AutoCAD's ARC_DIMENSION (drawings in AutoCAD 2004 format or later).
+- New `DIMBASELINE` (DBA) and `DIMCONTINUE` (DCO): from the last dimension (or `[Select]`), `[Undo/Select]`; linear, angular and ordinate. Baseline lines are spaced by DIMDLI.
+- `DIMEDIT` (DED): `[Home/New/Rotate/Oblique]` (Oblique slants the extension lines).
+- `DIMTEDIT` (DIMTED): drag the text to a new place, or `[Left/Right/Center/Home/Angle]`. The ribbon button is now "Move text".
+- New `DIMCENTER` (DCE): center mark from the dimension style (DIMCEN; negative adds centre lines). `CENTERMARK` (CM) stays as before.
+- New `DIMOVERRIDE` (DOV): override dimension variables on selected dimensions, or `[Clear overrides]`.
+- New `DIMSPACE`: space parallel linear dimensions evenly from a base dimension, by a value or `[Auto]`.
+- New `DIMREGEN`: regenerate every dimension.
+- `-DIMSTYLE`: `[ANnotative/Save/Restore/STatus/Variables/Apply/?]` (Restore also by selecting a dimension).
+
+**Not yet like ZWCAD:** `DIMJOGGED` (jogged radius) is not available yet, because its file format could not be checked against AutoCAD/ZWCAD output;
+DIMARC Leader, DIMBREAK, DIMREASSOCIATE (Vectra CAD dimensions are not associative), annotative styles, and the `DIM` command mode.
+
 ## 0.5.0 — commands work like ZWCAD (phase 1: draw and modify)
 
 Drawing and editing commands now follow ZWCAD 2026 step by step: the same prompts in the same order, the same options, and

@@ -25,6 +25,7 @@ import { STANDARD_LINETYPES } from '../model/linetypes';
 import { MORE_COMMANDS } from './commands-modify';
 import { DRAW_COMMANDS } from './commands-draw';
 import { EDIT_COMMANDS } from './commands-edit';
+import { DIM_COMMANDS } from './commands-dim';
 
 const DEG = Math.PI / 180;
 
@@ -968,7 +969,7 @@ function stretchPreview(app: App, recs: DxfRecord[], inside: (p: Vec3, r: DxfRec
 const polar = (c: Vec3, r: number, deg: number): [number, number] => [c[0] + r * Math.cos(deg * DEG), c[1] + r * Math.sin(deg * DEG)];
 
 /** Centre (WCS), radius and normal of an ARC or CIRCLE. */
-function curveOf(r: DxfRecord): { center: Vec3; radius: number; normal: Vec3 } {
+export function curveOf(r: DxfRecord): { center: Vec3; radius: number; normal: Vec3 } {
   const normal = norm(r.point(210, [0, 0, 1]));
   return { center: apply(ocsToWcs(normal), r.point(10)), radius: r.num(40, 0), normal };
 }
@@ -1006,7 +1007,7 @@ export function dimScaleFor(app: App): number | undefined {
 }
 
 /** Size settings for a new dimension: a DIMTXT label height if one is set, else DIMSCALE (auto or fixed). */
-function dimSizing(app: App): Pick<DimSpec, 'scale' | 'textHeight' | 'dynamic' | 'overrides'> {
+export function dimSizing(app: App): Pick<DimSpec, 'scale' | 'textHeight' | 'dynamic' | 'overrides'> {
   const t = app.dimTextHeight;
   const scale = app.dimScale === 'auto' && t !== 'auto' ? undefined : dimScaleFor(app);
   const all = { ...labelOverrides(app), ...app.dimOverrides };
@@ -1174,7 +1175,7 @@ export function matchKeyword(keywords: string[] | undefined, text: string): stri
 /** Every command once; a later definition of the same name (the ZWCAD-style rewrites) replaces an earlier one. */
 const ALL_COMMANDS: CommandDef[] = (() => {
   const byName = new Map<string, CommandDef>();
-  for (const c of [...COMMANDS, ...MORE_COMMANDS, ...DRAW_COMMANDS, ...EDIT_COMMANDS]) byName.set(c.name, c);
+  for (const c of [...COMMANDS, ...MORE_COMMANDS, ...DRAW_COMMANDS, ...EDIT_COMMANDS, ...DIM_COMMANDS]) byName.set(c.name, c);
   return [...byName.values()];
 })();
 const LOOKUP = new Map<string, CommandDef>();

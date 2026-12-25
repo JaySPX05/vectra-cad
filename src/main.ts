@@ -210,7 +210,7 @@ const ribbon = buildRibbon([
       ribbonGroup('Dimensions', B('DIMLINEAR', 'Linear', 'Linear dimension (DLI)'), B('DIMALIGNED', 'Aligned', 'Aligned dimension (DAL)'),
         B('DIMRADIUS', 'Radius', 'Radius dimension (DRA)'), B('DIMDIAMETER', 'Diameter', 'Diameter dimension (DDI)'),
         B('DIMANGULAR', 'Angular', 'Angular dimension (DAN)'), B('DIMORDINATE', 'Ordinate', 'Ordinate dimension (DOR)')),
-      ribbonGroup('Labels', labelT.el, B('DIMTEDIT', 'Centre text', 'Move labels of selected dimensions back to the middle (DIMTEDIT)'),
+      ribbonGroup('Labels', labelT.el, B('DIMTEDIT', 'Move text', 'Move, centre (C) or rotate (A) a dimension label (DIMTEDIT)'),
         B('DIMEDIT', 'Edit text…', 'Change the label text (DIMEDIT)')),
       ribbonGroup('Leaders & marks', B('MLEADER', 'Leader', 'Leader with text (MLD)'), B('CENTERMARK', 'Center mark', 'Centre lines on circles and arcs (CM)')),
       ribbonGroup('Size & style', B('DIMTXT', 'Height…', 'Label height (DIMTXT)'), B('DIMDYN', 'Dynamic…', 'Dynamic label height (DIMDYN)'),

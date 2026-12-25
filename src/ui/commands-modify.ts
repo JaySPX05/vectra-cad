@@ -361,7 +361,7 @@ export const MORE_COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'CENTERMARK', aliases: ['CM', 'CENTER', 'DIMCENTER', 'DCE'], help: 'Centre lines across circles and arcs (CENTER linetype)',
+    name: 'CENTERMARK', aliases: ['CM', 'CENTER'], help: 'Centre lines across circles and arcs (CENTER linetype)',
     async run(app) {
       for (;;) {
         const sel = await app.getEntity('Select circle or arc to add center mark <exit>', (r) => (r.type === 'CIRCLE' || r.type === 'ARC') && planarXY(r), true);

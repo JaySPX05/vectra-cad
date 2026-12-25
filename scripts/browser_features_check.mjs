@@ -149,7 +149,7 @@ await ev(() => {
   a.editor.history.run('test', (tx) => { tx.touch(d); d.set(70, d.num(70, 0) | 128); d.setPoint(11, [80, 80, 0]); });
   a.select([d], 'replace');
 });
-await type('DIMTEDIT');
+await type('DIMTEDIT', 'C'); // ZWCAD: [Left/Right/Center/Home/Angle]
 const back = await ev(() => {
   const d = window.__app.doc.entities.filter((e) => e.type === 'DIMENSION').at(-1);
   return { flags: d.num(70, 0), t: d.point(11) };

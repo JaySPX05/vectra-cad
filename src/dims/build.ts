@@ -52,15 +52,17 @@ function readable(a: number): number {
 }
 
 /** Colour / linetype / lineweight of one part of a dimension (dimension line, ext line, text). */
-interface Part {
+export interface Part {
   color: number; // ACI, 0 = ByBlock, 256 = ByLayer
   ltype: string; // '' = ByBlock
   lw: number; // 1/100 mm, -2 = ByBlock
 }
 
 /** Output helpers bound to one dimension: plane conversion and version-aware entity records. */
-class Out {
+export class Out {
   readonly ents: DxfRecord[] = [];
+  /** Text rotation fixed by the dimension (group 53, DIMEDIT Rotate / DIMTEDIT Angle), OCS radians. */
+  textAngle: number | null = null;
   private o2w;
   private extr: Group[];
   constructor(private doc: DxfDocument, readonly n: Vec3, readonly elev: number, private st: DimStyle) {
@@ -134,6 +136,7 @@ class Out {
   }
   /** Label centred at `pos`, baseline along `ang` (OCS radians), with optional frame and background. */
   text(pos: P, ang: number, s: string, part: Part, opts: { frame?: boolean; fill?: number; fillColor?: number } = {}) {
+    if (this.textAngle !== null) ang = this.textAngle;
     const h = this.st.txt;
     if (!s) return;
     if (this.doc.isModern) {
@@ -196,6 +199,7 @@ export function buildDimension(doc: DxfDocument, rec: DxfRecord, st: DimStyle): 
   const elev = apply(w2o, rec.point(10))[2];
   const out = new Out(doc, n, elev, st);
   const type = rec.num(70, 0) & 7;
+  if (rec.has(53)) out.textAngle = (rec.num(53, 0) * Math.PI) / 180 + (-rec.num(51, 0) * Math.PI) / 180;
   const userText = (rec.num(70, 0) & 128) !== 0 && rec.hasPoint(11);
   const override = rec.has(1) ? rec.get(1) : undefined;
   const V = st.v;
@@ -232,8 +236,15 @@ export function buildDimension(doc: DxfDocument, rec: DxfRecord, st: DimStyle): 
       const p13 = w(13), p14 = w(14), p10 = w(10);
       const theta = type === DIM_TYPE.rotated ? (rec.num(50, 0) * Math.PI) / 180 : Math.atan2(p14[1] - p13[1], p14[0] - p13[0]);
       const u = dirOf(theta);
-      const d1 = add(p10, mul(u, dot(sub(p13, p10), u)));
-      const d2 = add(p10, mul(u, dot(sub(p14, p10), u)));
+      // DIMEDIT Oblique (group 52): extension lines at that angle; they meet the dimension line along it
+      const obl = rec.has(52) && Math.abs(Math.sin((rec.num(52, 0) * Math.PI) / 180 - theta)) > 1e-6 ? dirOf((rec.num(52, 0) * Math.PI) / 180) : null;
+      const meet = (p: P): P => {
+        if (!obl) return add(p10, mul(u, dot(sub(p, p10), u)));
+        const nrm = perp(u);
+        return add(p, mul(obl, dot(sub(p10, p), nrm) / dot(obl, nrm)));
+      };
+      const d1 = meet(p13);
+      const d2 = meet(p14);
       measurement = Math.abs(dot(sub(p14, p13), u));
       size = measurement;
       label = dimLabel(measurement, 'linear', st, override);

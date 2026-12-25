@@ -27,6 +27,8 @@ export type DimSpec = (
   textHeight?: number;
   /** Label height follows the measured value (recomputed on every regeneration) */
   dynamic?: DynText;
+  /** Text rotation in degrees (group 53; the Angle option while placing). */
+  textAngle?: number;
   /** Radius/diameter: label centred on the dimension line instead of at `textPos` */
   centreText?: boolean;
   /** Style overrides by variable name (the Dimension Style Manager's "Override"), stored as DSTYLE XDATA */
@@ -199,6 +201,7 @@ function dimensionRecord(doc: DxfDocument, spec: DimSpec, ucs: Ucs, props: NewPr
   if (props.color !== undefined && props.color !== 256) gs.push(group(62, props.color));
   gs.push(...S('AcDbDimension'));
   gs.push(group(2, '*D0'), ...defs, ...pt(11, userText ?? [0, 0, 0]), group(70, type | 32 | (userText ? 128 : 0)), group(71, 5), group(42, 0), group(1, spec.text ?? ''), group(3, st.name));
+  if (spec.textAngle !== undefined) gs.push(group(53, spec.textAngle));
   if (!isDefaultExtrusion(n)) gs.push(...pt(210, n));
   // 51: minus the angle of the UCS X axis in the OCS ("horizontal direction")
   const hd = -ocsAngleDeg(ucs.x);
