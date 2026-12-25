@@ -54,6 +54,27 @@ export class Tx {
   }
 }
 
+/** Several transactions undone and redone as one (UNDO BEgin ... End). */
+class GroupTx extends Tx {
+  constructor(label: string, private parts: Tx[]) {
+    super(label);
+    this.global = true;
+  }
+  override undo(): void {
+    for (let i = this.parts.length - 1; i >= 0; i--) this.parts[i].undo();
+  }
+  override redo(): void {
+    for (const p of this.parts) p.redo();
+  }
+  override commit(): void {}
+  override get empty(): boolean {
+    return this.parts.every((p) => p.empty);
+  }
+  override get records(): DxfRecord[] {
+    return this.parts.flatMap((p) => p.records);
+  }
+}
+
 export class History {
   private done: Tx[] = [];
   private undone: Tx[] = [];
@@ -100,6 +121,13 @@ export class History {
     this.done.push(tx);
     this.onChange(tx, 'redo');
     return tx;
+  }
+  /** Join every step since `depth` into one undo step (UNDO End). Returns how many were joined. */
+  group(depth: number, label: string): number {
+    const parts = this.done.splice(depth);
+    if (parts.length > 1) this.done.push(new GroupTx(label, parts));
+    else this.done.push(...parts);
+    return parts.length;
   }
   /** Number of steps that can be undone (UNDO Mark / Back). */
   get depth() {

@@ -72,3 +72,30 @@ describe('large drawings', () => {
     expect(b.pick(100, 5, 1)?.rec).toBe(a.pick(100, 5, 1)?.rec);
   });
 });
+
+import { findRegion } from '../src/edit/boundary';
+import type { Seg } from '../src/edit/curves';
+
+describe('boundary from separate lines and arcs', () => {
+  const L = (a: [number, number], b: [number, number]): Seg => ({ k: 'line', a, b });
+  // a square made of four overlapping lines, split by a vertical line, with a circle inside the left half
+  const segs: Seg[] = [L([-1, 0], [11, 0]), L([10, -1], [10, 11]), L([11, 10], [-1, 10]), L([0, 11], [0, -1]), L([5, -2], [5, 12]),
+    { k: 'arc', c: [2.5, 5], r: 1, a0: 0, sweep: Math.PI * 2 }];
+  const area = (vs: { x: number; y: number }[]) => Math.abs(vs.reduce((s, p, i) => { const q = vs[(i + 1) % vs.length]; return s + p.x * q.y - q.x * p.y; }, 0)) / 2;
+
+  it('finds the closed area around a point, with an island', () => {
+    const left = findRegion(segs, [1, 1])!;
+    expect(left).not.toBeNull();
+    expect(left.area).toBeCloseTo(50, 6);
+    expect(left.islands.length).toBe(1);
+    const right = findRegion(segs, [8, 8])!;
+    expect(right.area).toBeCloseTo(50, 6);
+    expect(right.islands.length).toBe(0);
+    expect(area(right.outer)).toBeCloseTo(50, 6);
+  });
+
+  it('inside the circle, and outside everything', () => {
+    expect(findRegion(segs, [2.5, 5])!.area).toBeCloseTo(Math.PI, 1); // area of the sampled circle
+    expect(findRegion(segs, [20, 20])).toBeNull();
+  });
+});

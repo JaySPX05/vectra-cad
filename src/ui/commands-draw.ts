@@ -512,13 +512,39 @@ function ttrCentres(t1: Tan, t2: Tan, r: number): P2[] {
 }
 
 async function circleCmd(app: App) {
-  const v = await app.getPoint('Specify center point for circle or [3P/2P/Ttr (tan tan radius)]', { keywords: ['3P', '2P', 'Ttr'] });
+  const v = await app.getPoint('Specify center point for circle or [3P/2P/Ttr (tan tan radius)/Concentric]', { keywords: ['3P', '2P', 'Ttr', 'Concentric'] });
   if (v === null) throw new CancelError('');
   const add = (c: P2, r: number) => {
     if (!(r > 0)) return app.log('Value must be positive and nonzero.', 'warn');
     S.circleR = r;
     app.editor.add([newCircle(app.doc, c, r, P(app), app.ucs)], 'Circle');
   };
+  if (v === 'Concentric') {
+    // ZWCAD: one centre, then radii (or diameters) one after another; Offset adds a fixed step
+    const c = await needPoint(app, 'Specify center point for circle');
+    let last = 0, offset = 0, made = 0, diam = false;
+    for (;;) {
+      const def = offset && last ? last + offset : undefined;
+      const r = await app.getPoint(`Specify ${diam ? 'diameter' : 'radius'} of circle or [${diam ? 'Radius' : 'Diameter'}/Offset/Multiple/Undo]${def ? ` <${fmt(diam ? def * 2 : def)}>` : ' <exit>'}`, {
+        base: c, rawNumber: true, allowEmpty: true, keywords: [diam ? 'Radius' : 'Diameter', 'Offset', 'Multiple', 'Undo'], preview: (p) => [circlePrim(app, c, dist(c, p) / (diam ? 2 : 1))],
+      });
+      if (r === 'Diameter' || r === 'Radius') { diam = r === 'Diameter'; continue; }
+      if (r === 'Offset') { const d = await askDist(app, 'Specify offset distance', offset || undefined); if (typeof d === 'number' && d > 0) offset = d; continue; }
+      if (r === 'Undo') { if (made) { app.editor.undo(); made--; last = Math.max(0, last - offset); } continue; }
+      if (r === 'Multiple') {
+        const k = await askDist(app, 'Enter number of circles', 3);
+        if (!offset) { const d = await askDist(app, 'Specify offset distance'); if (typeof d === 'number' && d > 0) offset = d; }
+        if (typeof k === 'number' && offset) for (let i = 0; i < Math.round(k); i++) { last = last ? last + offset : offset; add(c, last); made++; }
+        continue;
+      }
+      let rad: number;
+      if (r === null) { if (!def) return; rad = def; } else rad = (isPoint(r) ? dist(c, r) : Number(r)) / (diam ? 2 : 1);
+      if (!(rad > 0)) continue;
+      add(c, rad);
+      last = rad;
+      made++;
+    }
+  }
   if (v === '3P') {
     const a = await needPoint(app, 'Specify first point on circle');
     const b = await needPoint(app, 'Specify second point on circle', { base: a });

@@ -6,6 +6,10 @@ import { CancelError, type App, type P2 } from './app';
 import { type CommandDef, fmt, isPoint, needPoint, pline, props } from './commands';
 import { askAngle, askDist, askYesNo, DRAW_STATE } from './commands-draw';
 import { closedLoops, EDITABLE, polyArea, wxy } from './commands-modify';
+import { regionAt } from './commands-edit';
+import { curveOf, dimSizing } from './commands';
+import { ensureAppId, newDimension, regenDimension } from '../dims/create';
+import { BREAK_APP, JOG_APP, readBreaks, writeBreaks, writeJog } from '../dims/extra';
 import { openOptions } from './options';
 import { group, type Group } from '../dxf/groups';
 import { DxfRecord } from '../dxf/record';
@@ -116,30 +120,70 @@ async function polygonCmd(app: App) {
   polySides = Math.round(n);
   const N = polySides;
   const make2 = (pts: P2[]) => app.editor.add([newPolylineVerts(app.doc, pts.map((p) => { const w = W(app, p); return { x: w[0], y: w[1], b: 0 }; }), true, P(app))], 'Polygon');
-  const v = await app.getPoint('Specify center of polygon or [Edge]', { keywords: ['Edge'] });
-  if (v === null) throw new CancelError('');
-  if (v === 'Edge') {
-    const a = await needPoint(app, 'Specify first endpoint of edge');
-    const edge = (b: P2): P2[] => {
-      const L = dist(a, b), a0 = ang(a, b), out: P2[] = [a];
-      for (let i = 1; i < N; i++) out.push(polar(out[i - 1], a0 + (TAU / N) * (i - 1), L));
-      return out;
-    };
-    const b = await needPoint(app, 'Specify second endpoint of edge', { base: a, preview: (p) => [pline(app.ucs, edge(p), true)] });
-    return make2(edge(b));
-  }
-  if (!isPoint(v)) return;
-  const c = v;
-  const m = await app.getPoint(`Enter an option [Inscribed in circle/Circumscribed about circle] <${polyMode === 'Inscribed in circle' ? 'I' : 'C'}>`, { keywords: ['Inscribed in circle', 'Circumscribed about circle'], allowEmpty: true });
-  if (m === 'Inscribed in circle' || m === 'Circumscribed about circle') polyMode = m;
-  const verts = (r: number, a0: number): P2[] => {
+  const verts = (c: P2, r: number, a0: number): P2[] => {
     const R = polyMode === 'Inscribed in circle' ? r : r / Math.cos(Math.PI / N);
     const start = polyMode === 'Inscribed in circle' ? a0 : a0 + Math.PI / N;
     return Array.from({ length: N }, (_, i) => polar(c, start + (TAU / N) * i, R));
   };
-  const r = await app.getPoint('Specify radius of circle', { base: c, rawNumber: true, preview: (p) => [pline(app.ucs, verts(dist(c, p), ang(c, p)), true)] });
-  if (isPoint(r)) return make2(verts(dist(c, r), ang(c, r)));
-  if (Number(r) > 0) return make2(verts(Number(r), polyMode === 'Inscribed in circle' ? Math.PI / 2 : -Math.PI / 2 + Math.PI / N - Math.PI / N));
+  const askMode = async () => {
+    const m = await app.getPoint(`Enter an option [Inscribed in circle/Circumscribed about circle] <${polyMode === 'Inscribed in circle' ? 'I' : 'C'}>`, { keywords: ['Inscribed in circle', 'Circumscribed about circle'], allowEmpty: true });
+    if (m === 'Inscribed in circle' || m === 'Circumscribed about circle') polyMode = m;
+  };
+  const defAngle = () => (polyMode === 'Inscribed in circle' ? Math.PI / 2 : -Math.PI / 2);
+  let multiple = false;
+  for (;;) {
+    const v = await app.getPoint(multiple ? 'Specify center of polygon or [Edge]' : 'Specify center of polygon or [Edge/Multiple/Concentric]', { keywords: multiple ? ['Edge'] : ['Edge', 'Multiple', 'Concentric'] });
+    if (v === null) throw new CancelError('');
+    if (v === 'Multiple') { multiple = true; continue; }
+    if (v === 'Edge') {
+      const a = await needPoint(app, 'Specify first endpoint of edge');
+      const edge = (b: P2): P2[] => {
+        const L = dist(a, b), a0 = ang(a, b), out: P2[] = [a];
+        for (let i = 1; i < N; i++) out.push(polar(out[i - 1], a0 + (TAU / N) * (i - 1), L));
+        return out;
+      };
+      const b = await needPoint(app, 'Specify second endpoint of edge', { base: a, preview: (p) => [pline(app.ucs, edge(p), true)] });
+      return make2(edge(b));
+    }
+    if (v === 'Concentric') {
+      const c = await needPoint(app, 'Specify center of polygon');
+      await askMode();
+      let last = 0, offset = 0, made = 0;
+      for (;;) {
+        const def = offset && last ? last + offset : undefined;
+        const r = await app.getPoint(`Specify radius of circle or [Offset/Multiple/Undo]${def ? ` <${fmt(def)}>` : ' <exit>'}`, { base: c, rawNumber: true, allowEmpty: true, keywords: ['Offset', 'Multiple', 'Undo'], preview: (p) => [pline(app.ucs, verts(c, dist(c, p), defAngle()), true)] });
+        if (r === 'Offset') { const d = await askDist(app, 'Specify offset distance', offset || undefined); if (typeof d === 'number' && d > 0) offset = d; continue; }
+        if (r === 'Undo') { if (made) { app.editor.undo(); made--; } continue; }
+        if (r === 'Multiple') {
+          const k = await askDist(app, 'Enter number of polygons', 3);
+          if (!offset) { const d = await askDist(app, 'Specify offset distance'); if (typeof d === 'number' && d > 0) offset = d; }
+          if (typeof k === 'number' && offset) for (let i = 0; i < Math.round(k); i++) { last = last ? last + offset : offset; make2(verts(c, last, defAngle())); made++; }
+          continue;
+        }
+        let rad: number;
+        if (r === null) { if (!def) return; rad = def; }
+        else rad = isPoint(r) ? dist(c, r) : Number(r);
+        if (!(rad > 0)) continue;
+        make2(verts(c, rad, isPoint(r) ? ang(c, r) : defAngle()));
+        last = rad;
+        made++;
+      }
+    }
+    if (!isPoint(v)) continue;
+    const c = v;
+    await askMode();
+    const r = await app.getPoint('Specify radius of circle', { base: c, rawNumber: true, preview: (p) => [pline(app.ucs, verts(c, dist(c, p), ang(c, p)), true)] });
+    let R: number, A: number;
+    if (isPoint(r)) { R = dist(c, r); A = ang(c, r); } else if (Number(r) > 0) { R = Number(r); A = defAngle(); } else return;
+    make2(verts(c, R, A));
+    if (!multiple) return;
+    // Multiple: more polygons of the same size at the centres picked next
+    for (;;) {
+      const q = await app.getPoint('Specify center of polygon or <exit>', { allowEmpty: true, preview: (p) => [pline(app.ucs, verts(p, R, A), true)] });
+      if (!isPoint(q)) return;
+      make2(verts(q, R, A));
+    }
+  }
 }
 
 // ---- XLINE / RAY ------------------------------------------------------------------------------------------------------
@@ -199,11 +243,33 @@ async function xlineCmd(app: App) {
   return many('Specify through point', (p) => (dist(p0, p) > 1e-9 ? ang(p0, p) : null), () => p0);
 }
 async function rayCmd(app: App) {
-  const s = await needPoint(app, 'Specify start point');
+  const v = await app.getPoint('Specify start point or [Bisect/Horizontal/Vertical/Angle]', { keywords: ['Bisect', 'Horizontal', 'Vertical', 'Angle'] });
+  if (v === null) throw new CancelError('');
+  /** Rays in a fixed direction from each point picked. */
+  const fixed = async (dir: number) => {
+    for (;;) {
+      const p = await app.getPoint('Specify start point', { allowEmpty: true, preview: (q) => app.scene.previewPrims3([xlineRecord(app, 'RAY', q, dir)]) });
+      if (!isPoint(p)) return;
+      app.editor.add([xlineRecord(app, 'RAY', p, dir)], 'Ray');
+    }
+  };
+  if (v === 'Horizontal') return fixed(0);
+  if (v === 'Vertical') return fixed(Math.PI / 2);
+  if (v === 'Angle') { const a = await askAngle(app, 'Enter angle of ray', 0); return fixed(typeof a === 'number' ? a : 0); }
+  if (v === 'Bisect') {
+    const vx = await needPoint(app, 'Specify angle vertex point');
+    const a = await needPoint(app, 'Specify angle start point', { base: vx });
+    const b = await needPoint(app, 'Specify angle end point', { base: vx });
+    let d = ang(vx, b) - ang(vx, a);
+    d = ((d % TAU) + TAU) % TAU;
+    return void app.editor.add([xlineRecord(app, 'RAY', vx, ang(vx, a) + d / 2)], 'Ray');
+  }
+  if (!isPoint(v)) return;
+  const s0 = v;
   for (;;) {
-    const p = await app.getPoint('Specify through point', { base: s, allowEmpty: true, preview: (q) => (dist(s, q) > 1e-9 ? app.scene.previewPrims3([xlineRecord(app, 'RAY', s, ang(s, q))]) : []) });
+    const p = await app.getPoint('Specify through point', { base: s0, allowEmpty: true, preview: (q) => (dist(s0, q) > 1e-9 ? app.scene.previewPrims3([xlineRecord(app, 'RAY', s0, ang(s0, q))]) : []) });
     if (!isPoint(p)) return;
-    if (dist(s, p) > 1e-9) app.editor.add([xlineRecord(app, 'RAY', s, ang(s, p))], 'Ray');
+    if (dist(s0, p) > 1e-9) app.editor.add([xlineRecord(app, 'RAY', s0, ang(s0, p))], 'Ray');
   }
 }
 
@@ -524,7 +590,7 @@ async function matchpropCmd(app: App) {
   for (;;) {
     const d = await app.getEntityOr('Select destination object(s) or [Settings]', (r) => r !== S, ['Settings']);
     if (d === null) return;
-    if (d === 'Settings') { app.log('All the properties above are matched (layer, colour, linetype and scale, lineweight, thickness, text style and height, dimension style).'); continue; }
+    if (d === 'Settings') { app.log('All the properties above are matched (layer, colour, linetype and scale, lineweight, thickness, text style and height, dimension style, hatch pattern, scale and angle).'); continue; }
     if (typeof d === 'string') continue;
     const D = d.rec;
     app.editor.change('Match properties', (k) => {
@@ -535,7 +601,16 @@ async function matchpropCmd(app: App) {
       }
       if ((S.type === 'TEXT' || S.type === 'MTEXT') && (D.type === 'TEXT' || D.type === 'MTEXT')) { if (S.has(7)) D.set(7, S.get(7)!); D.set(40, S.num(40, 1)); }
       if (S.type === 'DIMENSION' && D.type === 'DIMENSION') { D.set(3, S.str(3)); k.regen(D); }
-      if (S.type === 'HATCH' && D.type === 'HATCH') app.log('Hatch pattern is not matched.');
+      if (S.type === 'HATCH' && D.type === 'HATCH') {
+        // the pattern part (75 style ... up to the seed points 98) and the name / solid flag; the boundary stays
+        const part = (r: DxfRecord) => { const g = r.groups; const i = g.findIndex((x) => x.code === 75); let j = g.findIndex((x, k) => k > i && x.code === 98); if (j < 0) j = g.length; return [i, j]; };
+        const [si, sj] = part(S), [di, dj] = part(D);
+        if (si >= 0 && di >= 0) {
+          D.groups.splice(di, dj - di, ...S.groups.slice(si, sj).map((g) => ({ ...g })));
+          if (S.has(2)) D.set(2, S.get(2)!);
+          if (S.has(70)) D.set(70, S.get(70)!);
+        }
+      }
     });
   }
 }
@@ -649,9 +724,23 @@ async function groupCmd(app: App) {
     app.clearSelection();
     return app.log(g ? `Group "${name || 'unnamed'}" created with ${sel.length} object(s).` : 'Groups need an AutoCAD 2000 or later drawing.', g ? '' : 'warn');
   }
-  if (o === 'Order') return app.log('Group order does not change anything in Vectra CAD; groups keep their members.');
   const g = await pickGroup(app);
   if (!g) return;
+  if (o === 'Order') {
+    const n = g.members.length;
+    const from = await askDist(app, `Enter position number of the object to reorder (0-${n - 1})`);
+    const to = await askDist(app, `Replace at position <0-${n - 1}>`);
+    const cnt = await askDist(app, 'Number of objects to re-order', 1);
+    if (typeof from !== 'number' || typeof to !== 'number' || typeof cnt !== 'number') return;
+    app.editor.change('Group order', (k) => {
+      k.touch(g.rec);
+      const hs = g.rec.groups.filter((x) => x.code === 340);
+      const moved = hs.splice(Math.round(from), Math.round(cnt));
+      hs.splice(Math.round(to), 0, ...moved);
+      g.rec.groups = [...g.rec.groups.filter((x) => x.code !== 340), ...hs];
+    });
+    return app.log(`Group "${g.name}" reordered.`);
+  }
   if (o === 'Add' || o === 'Remove') {
     app.clearSelection();
     const sel = await app.getSelection(o === 'Add' ? 'Select objects to add to group' : 'Select objects to remove from group');
@@ -949,7 +1038,7 @@ const matchNames = (app: App, pattern: string) => {
 
 async function layerCmd(app: App) {
   app.log(`Current layer:  "${app.currentLayer}"`);
-  const opts = ['?', 'Make', 'Set', 'New', 'ON', 'OFF', 'Color', 'Ltype', 'Freeze', 'Thaw'];
+  const opts = ['?', 'Make', 'Set', 'New', 'ON', 'OFF', 'Color', 'Ltype', 'Freeze', 'Thaw', 'LOck', 'Unlock', 'stAte'];
   for (;;) {
     const o = await app.getPoint(`Enter an option [${opts.join('/')}]`, { keywords: opts, allowEmpty: true });
     if (o === null) return;
@@ -957,7 +1046,7 @@ async function layerCmd(app: App) {
       const pat = ((await app.getText('Enter layer name(s) to list <*>', '*')) ?? '*').trim() || '*';
       for (const n of matchNames(app, pat)) {
         const l = app.doc.layer(n)!;
-        app.log(`${n.padEnd(20)} ${l.num(62, 7) < 0 ? 'Off' : 'On '} ${l.num(70, 0) & 1 ? 'Frozen' : 'Thawed'}  colour ${Math.abs(l.num(62, 7))}  ${l.str(6, 'Continuous')}`);
+        app.log(`${n.padEnd(20)} ${l.num(62, 7) < 0 ? 'Off' : 'On '} ${l.num(70, 0) & 1 ? 'Frozen' : 'Thawed'} ${l.num(70, 0) & 4 ? 'Locked' : ''}  colour ${Math.abs(l.num(62, 7))}  ${l.str(6, 'Continuous')}`);
       }
       continue;
     }
@@ -993,6 +1082,14 @@ async function layerCmd(app: App) {
       layerChange(app, `Layer ${o}`, (l) => (o === 'ON' || o === 'OFF' ? setOn(l, o === 'ON') : setFrozen(l, o === 'Freeze')), names);
       continue;
     }
+    if (o === 'LOck' || o === 'Unlock') {
+      const p = await pat(`Enter name list of layer(s) to ${o === 'LOck' ? 'lock' : 'unlock'} or <select objects>`);
+      let names: string[];
+      if (!p) { app.clearSelection(); names = [...new Set((await app.getSelection('Select objects')).map((r) => r.layer))]; app.clearSelection(); } else names = matchNames(app, p);
+      layerChange(app, `Layer ${o}`, (l) => setLock(l, o === 'LOck'), names);
+      continue;
+    }
+    if (o === 'stAte') { await layerState(app); continue; }
     if (o === 'Color') {
       const c = ((await app.getText('Enter color name or number (1-255)')) ?? '').trim();
       const NAMES: Record<string, number> = { RED: 1, YELLOW: 2, GREEN: 3, CYAN: 4, BLUE: 5, MAGENTA: 6, WHITE: 7 };
@@ -1081,6 +1178,7 @@ async function osnapCl(app: App) {
 
 // ---- UNDO / U -------------------------------------------------------------------------------------------------------
 const undoMarks = new WeakMap<App, number[]>();
+const undoGroups = new WeakMap<App, number>();
 async function undoCmd(app: App) {
   app.log('Current settings: Auto = On, Control = All, Combine = Yes, Layer = Yes');
   const v = await app.getPoint('Enter the number of operations to undo or [Auto/Control/BEgin/End/Mark/Back] <1>', {
@@ -1100,7 +1198,15 @@ async function undoCmd(app: App) {
     if (!m.length && to === 0 && !(await askYesNo(app, 'This will undo everything. OK?', true))) return;
     return undoN(Math.max(0, app.editor.history.depth - to));
   }
-  if (v === 'Auto' || v === 'Control' || v === 'BEgin' || v === 'End') return app.log(`${v}: Vectra CAD undoes every command as one step already.`);
+  if (v === 'BEgin') { undoGroups.set(app, app.editor.history.depth); return app.log('Group started: what you do until UNDO End is undone in one step.'); }
+  if (v === 'End') {
+    const from = undoGroups.get(app);
+    if (from === undefined) return app.log('No UNDO BEgin to end.', 'warn');
+    undoGroups.delete(app);
+    const n = app.editor.history.group(from, 'Group');
+    return app.log(`Group ended (${n} operation${n === 1 ? '' : 's'}).`);
+  }
+  if (v === 'Auto' || v === 'Control') return app.log(`${v}: every command is already undone as one step.`);
   const n = Math.round(Number(v));
   if (n > 0) return undoN(n);
   app.log('Requires a positive integer.', 'warn');
@@ -1141,8 +1247,241 @@ export const MORE_ZW_COMMANDS: CommandDef[] = [
   { name: 'LAYCUR', aliases: [], help: 'Change objects to the current layer', run: laycurCmd },
   { name: 'OSNAP', aliases: ['OS', 'DDOSNAP'], help: 'Object snap settings (Options, Drafting tab)', run: async (app) => openOptions(app, 'Drafting') },
   { name: '-OSNAP', aliases: [], help: 'Object snap modes at the command line: END,MID,CEN,QUA,INT,INS,NOD,NEA or NONe', run: osnapCl },
+  { name: 'BOUNDARY', aliases: ['BO', '-BOUNDARY'], help: 'Closed polylines around the areas you pick inside (from any lines, arcs, circles and polylines)', run: boundaryCmd },
+  { name: 'REVCLOUD', aliases: [], help: 'Revision cloud: [Arc length/Object/Rectangular/Polygonal/Freehand/Style]', run: revcloudCmd },
+  { name: 'DIMJOGGED', aliases: ['JOG', 'DJO'], help: 'Jogged radius dimension: arc or circle, centre location override, dimension line location, jog location', run: dimjoggedCmd },
+  { name: 'DIMBREAK', aliases: [], help: 'Break dimension lines where objects cross them: [Multiple], then objects or [Auto/Manual/Remove]', run: dimbreakCmd },
+  { name: 'LAYLCK', aliases: [], help: 'Lock the layer of an object you pick (its objects can no longer be selected for editing)', run: (app) => laylckCmd(app, true) },
+  { name: 'LAYULK', aliases: [], help: 'Unlock the layer of an object you pick', run: (app) => laylckCmd(app, false) },
   { name: 'UNDO', aliases: [], help: 'Undo: a number of steps or [Auto/Control/BEgin/End/Mark/Back]', run: undoCmd },
   { name: 'U', aliases: [], help: 'Undo the last operation (Ctrl+Z)', run: async (app) => { const tx = app.editor.undo(); app.log(tx ? `Undo ${tx.label}` : 'Everything has been undone.'); } },
 ];
 export type { Group };
 void DRAW_STATE;
+
+// ---- BOUNDARY ------------------------------------------------------------------------------------------------------
+async function boundaryCmd(app: App) {
+  let made = 0;
+  for (;;) {
+    const v = await app.getPoint('Pick internal point', { allowEmpty: true });
+    if (!isPoint(v)) break;
+    const reg = regionAt(app, wxy(app, v));
+    if (!reg) { app.log('Valid boundary not found.', 'warn'); continue; }
+    const loops = [reg.outer, ...reg.islands];
+    app.editor.add(loops.map((vs) => newPolylineVerts(app.doc, vs, true, P(app))), 'Boundary');
+    made += loops.length;
+  }
+  app.log(`BOUNDARY created ${made} polyline${made === 1 ? '' : 's'}`);
+}
+
+// ---- REVCLOUD ------------------------------------------------------------------------------------------------------
+const CLOUD = { min: 0, max: 0, style: 'Normal' as 'Normal' | 'Calligraphy', type: 'Rectangular' as 'Rectangular' | 'Polygonal' | 'Freehand' };
+/** Revision cloud vertices along a closed (or open) path of WCS points: arcs about one arc length long, bulging outward. */
+function cloudVerts(path: P2[], closed: boolean, len: number, reverse: boolean): PVert[] {
+  const pts = closed ? [...path, path[0]] : path;
+  let area = 0;
+  for (let i = 0; i < path.length; i++) { const p = path[i], q = path[(i + 1) % path.length]; area += p[0] * q[1] - q[0] * p[1]; }
+  const out: P2[] = [pts[0]];
+  let carry = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], L = dist(a, b);
+    let t = len - carry;
+    while (t < L - 1e-9) { out.push([a[0] + (b[0] - a[0]) * (t / L), a[1] + (b[1] - a[1]) * (t / L)]); t += len; }
+    carry = L - (t - len);
+  }
+  if (closed && out.length > 2 && dist(out[out.length - 1], pts[0]) < len * 0.3) out.pop();
+  // outward: to the right of a counter-clockwise path (clockwise arcs), flipped by Reverse
+  const sign = (area >= 0 ? -1 : 1) * (reverse ? -1 : 1);
+  const b = sign * Math.tan((110 * DEG) / 4);
+  return out.map((p, i) => ({ x: p[0], y: p[1], b: closed || i < out.length - 1 ? b : 0 }));
+}
+async function revcloudCmd(app: App) {
+  if (!CLOUD.min) {
+    const e = app.scene.computeExtents();
+    const d = e ? Math.hypot(e[2] - e[0], e[3] - e[1]) : 100;
+    CLOUD.min = CLOUD.max = +(d / 60).toPrecision(2) || 15;
+  }
+  const len = () => (CLOUD.min + CLOUD.max) / 2;
+  const add = (path: P2[], closed: boolean, reverse = false) => {
+    const vs = cloudVerts(path, closed, len(), reverse);
+    if (vs.length < 2) return app.log('The cloud is too small for this arc length.', 'warn');
+    const pl = newPolylineVerts(app.doc, vs, closed, P(app));
+    if (CLOUD.style === 'Calligraphy') {
+      // calligraphy: each arc starts thin and ends wide
+      const w = len() * 0.15;
+      pl.groups = pl.groups.flatMap((g) => (g.code === 20 ? [g, group(40, 0), group(41, w)] : [g]));
+    }
+    app.editor.add([pl], 'Revision cloud');
+    app.log('Revision cloud finished.');
+  };
+  for (;;) {
+    app.log(`Minimum arc length: ${fmt(CLOUD.min)}   Maximum arc length: ${fmt(CLOUD.max)}   Style: ${CLOUD.style}   Type: ${CLOUD.type}`);
+    const v = await app.getPoint('Specify first corner point or [Arc length/Object/Rectangular/Polygonal/Freehand/Style] <Object>', {
+      keywords: ['Arc length', 'Object', 'Rectangular', 'Polygonal', 'Freehand', 'Style'], allowEmpty: true,
+    });
+    if (v === 'Arc length') {
+      const a = await askDist(app, 'Specify minimum length of arc', CLOUD.min);
+      const b = await askDist(app, 'Specify maximum length of arc', typeof a === 'number' ? Math.max(a, CLOUD.max) : CLOUD.max);
+      if (typeof a === 'number' && typeof b === 'number' && a > 0 && b >= a) Object.assign(CLOUD, { min: a, max: b });
+      continue;
+    }
+    if (v === 'Style') {
+      const s = await app.getPoint(`Select arc style [Normal/Calligraphy] <${CLOUD.style}>`, { keywords: ['Normal', 'Calligraphy'], allowEmpty: true });
+      if (s === 'Normal' || s === 'Calligraphy') CLOUD.style = s;
+      continue;
+    }
+    if (v === 'Rectangular' || v === 'Polygonal' || v === 'Freehand') { CLOUD.type = v; continue; }
+    if (v === null || v === 'Object') {
+      const s = await app.getEntity('Select object', (r) => (r.type === 'CIRCLE' || r.type === 'LWPOLYLINE') && planarXY(r));
+      if (!s) return;
+      const segs = entitySegs(s.rec) ?? [];
+      const path: P2[] = [];
+      for (const g of segs) { const n = g.k === 'arc' ? Math.max(8, Math.ceil(Math.abs(g.sweep) / (TAU / 64))) : 1; for (let i = 0; i < n; i++) path.push(segPoint(g, i / n)); }
+      const closed = s.rec.type === 'CIRCLE' || lwClosed(s.rec);
+      if (!closed) { const last = segs.at(-1); if (last) path.push(segPoint(last, 1)); }
+      const rev = await askYesNo(app, 'Reverse direction', false);
+      const vs = cloudVerts(path, closed, len(), rev);
+      app.editor.change('Revision cloud', (k) => {
+        const pl = newPolylineVerts(k.doc, vs, closed, { layer: s.rec.layer });
+        copyProps(s.rec, pl);
+        k.add(pl);
+        k.remove(s.rec);
+      });
+      return app.log('Revision cloud finished.');
+    }
+    if (!isPoint(v)) return;
+    const a = v;
+    if (CLOUD.type === 'Rectangular') {
+      const rect = (b: P2): P2[] => [a, [b[0], a[1]], b, [a[0], b[1]]];
+      const b = await needPoint(app, 'Specify opposite corner', { base: a, preview: (p) => [pline(app.ucs, rect(p), true)] });
+      return add(rect(b).map((p) => wxy(app, p)), true);
+    }
+    if (CLOUD.type === 'Polygonal') {
+      const pts: P2[] = [a];
+      for (;;) {
+        const q = await app.getPoint(pts.length < 2 ? 'Specify next point' : 'Specify next point or [Undo]', { base: pts[pts.length - 1], allowEmpty: pts.length >= 2, keywords: ['Undo'], preview: (p) => [pline(app.ucs, [...pts, p], true)] });
+        if (q === null) break;
+        if (q === 'Undo') { if (pts.length > 1) pts.pop(); continue; }
+        if (isPoint(q)) pts.push(q);
+      }
+      return add(pts.map((p) => wxy(app, p)), true);
+    }
+    // freehand: the cloud follows the cursor; it closes when the cursor comes back to the start
+    app.log('Guide crosshairs along cloud path...');
+    const path: P2[] = [a];
+    const L = len();
+    let closedUp = false;
+    const q = await app.getPoint('Guide crosshairs along cloud path, click or Enter to finish', {
+      allowEmpty: true, noSnap: true,
+      preview: (p) => {
+        const last = path[path.length - 1];
+        if (dist(last, p) >= L) path.push(p);
+        if (path.length > 4 && dist(p, a) < L * 0.6) closedUp = true;
+        return [pline(app.ucs, [...path, p], false)];
+      },
+    });
+    if (isPoint(q) && dist(path[path.length - 1], q) > 1e-9) path.push(q);
+    if (path.length < 3) return app.log('Move the cursor along the path of the cloud.', 'warn');
+    const closed = closedUp || (isPoint(q) && dist(q, a) < L);
+    return add(path.map((p) => wxy(app, p)), closed);
+  }
+}
+
+// ---- DIMJOGGED -----------------------------------------------------------------------------------------------------
+async function dimjoggedCmd(app: App) {
+  const sel = await app.getEntity('Select arc or circle', (r) => r.type === 'ARC' || r.type === 'CIRCLE');
+  if (!sel) return;
+  const { center, radius } = curveOf(sel.rec);
+  const C: P2 = [center[0], center[1]];
+  const o = await needPoint(app, 'Specify center location override');
+  app.log(`Dimension text = ${fmt(radius)}`);
+  const ts: { text?: string; textAngle?: number } = {};
+  let loc: P2 | null = null;
+  while (!loc) {
+    const v = await app.getPoint('Specify dimension line location or [Mtext/Text/Angle]', { keywords: ['Mtext', 'Text', 'Angle'] });
+    if (v === null) throw new CancelError('');
+    if (isPoint(v)) loc = v;
+    else if (v === 'Text' || v === 'Mtext') { const t = await app.getText(`Enter dimension text <${fmt(radius)}>`, '<>'); if (t !== null) ts.text = t === '<>' ? undefined : t; }
+    else if (v === 'Angle') { const a = await askAngle(app, 'Specify angle of dimension text'); if (typeof a === 'number') ts.textAngle = a / DEG; }
+  }
+  const L = loc;
+  const wo = W(app, o), wl = W(app, L);
+  const d = Math.atan2(wl[1] - C[1], wl[0] - C[0]);
+  const mid: P2 = [C[0] + Math.cos(d) * radius / 2, C[1] + Math.sin(d) * radius / 2];
+  const make1 = (jw: [number, number, number], tx: Parameters<typeof newDimension>[4]) => {
+    const rec = newDimension(app.doc, { kind: 'radius', center, radius, textPos: wl, ...ts, ...dimSizing(app) }, app.ucs, P(app), tx);
+    ensureAppId(app.doc, JOG_APP, tx);
+    writeJog(rec, { center: wo, jog: jw });
+    regenDimension(app.doc, rec, tx);
+    return rec;
+  };
+  const j = await needPoint(app, 'Specify jog location', { base: app.ucs.fromWcs([mid[0], mid[1], 0]).slice(0, 2) as P2 });
+  const wj = W(app, j);
+  app.editor.change('Jogged dimension', (k) => { k.add(make1(wj, k.tx)); });
+}
+
+// ---- DIMBREAK ------------------------------------------------------------------------------------------------------
+async function dimbreakCmd(app: App) {
+  const isDim = (r: DxfRecord) => r.type === 'DIMENSION';
+  const s = await app.getEntityOr('Select dimension to add/remove break or [Multiple]', isDim, ['Multiple']);
+  if (s === null) return;
+  let dims: DxfRecord[];
+  if (s === 'Multiple') {
+    app.clearSelection();
+    dims = (await app.getSelection('Select dimensions')).filter(isDim);
+    app.clearSelection();
+    if (!dims.length) return;
+  } else if (typeof s === 'string') return;
+  else dims = [s.rec];
+  const set = (br: Parameters<typeof writeBreaks>[1]) => app.editor.change('Dimension break', (k) => {
+    if (br) ensureAppId(k.doc, BREAK_APP, k.tx);
+    for (const d of dims) { k.touch(d); writeBreaks(d, br); regenDimension(k.doc, d, k.tx); }
+  });
+  const kws = dims.length > 1 ? ['Remove'] : ['Auto', 'Manual', 'Remove'];
+  const handles: string[] = [];
+  for (;;) {
+    const v = await app.getEntityOr(dims.length > 1 ? 'Select object to break dimensions or [Auto/Remove] <Auto>' : 'Select object to break dimension or [Auto/Manual/Remove] <Auto>', (r) => !dims.includes(r), dims.length > 1 ? ['Auto', 'Remove'] : kws);
+    if (v === null) {
+      set(handles.length ? { mode: 'objects', handles } : { mode: 'auto' });
+      return app.log(`${dims.length} object(s) modified`);
+    }
+    if (v === 'Auto') { set({ mode: 'auto' }); return app.log(`${dims.length} object(s) modified`); }
+    if (v === 'Remove') { set(null); return app.log('Dimension breaks removed.'); }
+    if (v === 'Manual') {
+      const a = await needPoint(app, 'Specify first break point');
+      const b = await needPoint(app, 'Specify second break point', { base: a });
+      const prev = readBreaks(dims[0]);
+      const pairs = prev && prev.mode === 'manual' ? prev.pairs : [];
+      set({ mode: 'manual', pairs: [...pairs, [W(app, a), W(app, b)]] });
+      return app.log('1 object modified');
+    }
+    if (typeof v !== 'string' && v.rec.handle) handles.push(v.rec.handle);
+  }
+}
+
+// ---- layer lock / states ----------------------------------------------------------------------------------------------
+const setLock = (l: DxfRecord, on: boolean) => l.set(70, on ? l.num(70, 0) | 4 : l.num(70, 0) & ~4);
+async function laylckCmd(app: App, lock: boolean) {
+  const s = await app.getEntity(lock ? 'Select an object on the layer to be locked' : 'Select an object on the layer to be unlocked', () => true);
+  if (!s) return;
+  layerChange(app, lock ? 'LAYLCK' : 'LAYULK', (l) => setLock(l, lock), [s.rec.layer]);
+  app.log(`Layer "${s.rec.layer}" has been ${lock ? 'locked' : 'unlocked'}.`);
+}
+const layerStates = new WeakMap<object, Map<string, Map<string, [number, number]>>>();
+async function layerState(app: App) {
+  const states = layerStates.get(app.doc) ?? new Map();
+  layerStates.set(app.doc, states);
+  const o = await app.getPoint('Enter an option [?/Save/Restore/Delete]', { keywords: ['?', 'Save', 'Restore', 'Delete'] });
+  if (o === '?') return app.log(states.size ? `Layer states: ${[...states.keys()].join(', ')}` : 'No layer states saved.');
+  const name = ((await app.getText(o === 'Save' ? 'Enter new layer state name' : 'Enter name of layer state')) ?? '').trim();
+  if (!name) return;
+  if (o === 'Save') {
+    states.set(name, new Map(layerNames(app).map((n) => { const l = app.doc.layer(n)!; return [n, [l.num(62, 7), l.num(70, 0)]]; })));
+    return app.log(`Layer state "${name}" saved (for this session).`);
+  }
+  const st = states.get(name);
+  if (!st) return app.log(`Layer state "${name}" not found.`, 'warn');
+  if (o === 'Delete') { states.delete(name); return app.log(`Layer state "${name}" deleted.`); }
+  layerChange(app, 'Restore layer state', (l) => { const v = st.get(l.str(2)); if (v) { l.set(62, v[0]); l.set(70, v[1]); } }, [...st.keys()]);
+  app.log(`Layer state "${name}" restored.`);
+}

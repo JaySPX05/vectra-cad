@@ -4,12 +4,13 @@
 import { CancelError, type App, type P2 } from './app';
 import { type CommandDef, fmt, isPoint, needPoint, pline, props, transformedPreview } from './commands';
 import { askAngle, askDist, askYesNo } from './commands-draw';
-import { boxCentre, boxSize, closedLoops, dimScaleFactor, EDITABLE, inPoly, polyArea, segDistOf, wxy } from './commands-modify';
+import { boxCentre, boxSize, closedLoops, dimScaleFactor, EDITABLE, segDistOf, wxy } from './commands-modify';
 import { DxfRecord } from '../dxf/record';
 import type { Prim3 } from '../render/prims';
 import { type Similarity, similarityInUcs, transformEntity } from '../edit/transform';
 import { edgesOf, entitySegs, intersectParams, lwClosed, lwVerts, planarXY, segPoint, setLwVerts, type PVert, type Seg } from '../edit/curves';
 import { extendAt, filletLines, joinToPolyline, offsetEntity, toPolyline, trimAt } from '../edit/modify';
+import { findRegion, type Region } from '../edit/boundary';
 import { HATCH_PATTERNS, createNamedBlock, newHatch, newInsert, newLeader } from '../edit/draw';
 import { dimStyleFor } from '../dims/style';
 
@@ -713,6 +714,16 @@ async function joinCmd(app: App) {
   app.log(n ? `${n + 1} objects converted to 1 polyline` : 'Objects must meet end to end to be joined.', n ? '' : 'warn');
 }
 
+/**
+ * The closed area around a WCS point, from the lines, arcs, circles and polylines in view
+ * (or anywhere, when nothing in view encloses it).
+ */
+export function regionAt(app: App, w: P2): Region | null {
+  const v = app.view, vb: [number, number, number, number] = [v.cx - v.w / 2 / v.s, v.cy - v.h / 2 / v.s, v.cx + v.w / 2 / v.s, v.cy + v.h / 2 / v.s];
+  const collect = (inView: boolean) => app.scene.items.filter((g) => EDITABLE(g.rec) && (!inView || (g.bbox && !(g.bbox[2] < vb[0] || g.bbox[0] > vb[2] || g.bbox[3] < vb[1] || g.bbox[1] > vb[3])))).flatMap((g) => entitySegs(g.rec) ?? []);
+  return findRegion(collect(true), w) ?? findRegion(collect(false), w);
+}
+
 // ---- HATCH (command-line form, as -HATCH) ---------------------------------------------------------------------------
 const HAT = { pattern: 'ANSI31', scale: 1, angle: 0 };
 async function hatchCmd(app: App) {
@@ -748,12 +759,10 @@ async function hatchCmd(app: App) {
     }
     if (!isPoint(v)) continue;
     const w = wxy(app, v);
-    const around = loops.filter((l) => inPoly(w, l.poly)).sort((a, b) => polyArea(a.poly) - polyArea(b.poly));
-    const outer = around[0];
-    if (!outer) { app.log('Valid hatch boundary not found.', 'warn'); continue; }
+    const reg = regionAt(app, w);
+    if (!reg) { app.log('Valid hatch boundary not found.', 'warn'); continue; }
     seed ??= w;
-    const islands = loops.filter((l) => l !== outer && !inPoly(w, l.poly) && l.poly.every((p) => inPoly(p, outer.poly)));
-    chosen.push({ verts: outer.verts, outer: true }, ...islands.map((l) => ({ verts: l.verts, outer: false })));
+    chosen.push({ verts: reg.outer, outer: true }, ...reg.islands.map((verts) => ({ verts, outer: false })));
     app.log('Analyzing the selected data... Selected boundary added.');
   }
   if (!chosen.length) return;

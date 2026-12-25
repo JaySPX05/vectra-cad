@@ -977,9 +977,20 @@ export class App {
     if (mode === 'replace') this.selection.clear();
     // a member of a selectable group brings the whole group
     if (this.doc) recs = expandGroups(this.doc, recs);
+    // objects on locked layers can't be selected for editing (as in ZWCAD)
+    if (mode !== 'remove' && this.doc) {
+      const before = recs.length;
+      recs = recs.filter((r) => !this.isLocked(r));
+      if (recs.length < before) this.log(`${before - recs.length} ${before - recs.length === 1 ? 'was' : 'were'} on a locked layer.`, 'warn');
+    }
     for (const r of recs) mode === 'remove' ? this.selection.delete(r) : this.selection.add(r);
     this.emit(this.onSelection);
     this.redraw();
+  }
+  /** On a locked layer (flag 4)? */
+  isLocked(r: DxfRecord): boolean {
+    const l = this.doc.layer(r.layer);
+    return !!l && (l.num(70, 0) & 4) !== 0;
   }
   clearSelection() {
     if (!this.selection.size) return;
@@ -1064,7 +1075,7 @@ export class App {
     const p = this.prompt;
     if (p?.kind === 'entity') {
       // the nearest object this prompt accepts, so e.g. a hatch around a circle doesn't get in the way
-      const g = this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s, p.filter);
+      const g = this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s, (r) => p.filter(r) && !this.isLocked(r));
       const any = g ?? this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s);
       if (g) this.answer({ rec: g.rec, p: this.effectiveCursor() });
       else this.log(any ? `${any.rec.type} can't be used here.` : 'Nothing found there.', 'warn');

@@ -6,6 +6,8 @@ import { decodeTextCodes, measure, SHX_FALLBACK } from '../render/text';
 import type { DimStyle } from './style';
 import { dimLabel } from './format';
 import { arrowParts, isTick, type Pt } from './arrows';
+import { readBreaks, readJog } from './extra';
+import { entitySegs, intersectParams, type Seg } from '../edit/curves';
 
 type P = [number, number];
 
@@ -371,6 +373,33 @@ export function buildDimension(doc: DxfDocument, rec: DxfRecord, st: DimStyle): 
       size = measurement;
       label = dimLabel(measurement, 'linear', st, override, radius ? 'R' : '%%c');
       const tw = out.width(label);
+      const jog = radius ? readJog(rec) : null;
+      if (jog) {
+        // DIMJOGGED: from the arc toward the centre, a jog at DIMJOGANG over to the line through the
+        // override centre, then on to it; the text at the location picked
+        const toOcs = (p: Vec3): P => { const q2 = apply(w2o, p); return [q2[0], q2[1]]; };
+        const O = toOcs(jog.center), J = toOcs(jog.jog);
+        const d = unit(sub(q, c)), nrm = perp(d);
+        const side = Math.sign(dot(sub(O, c), nrm)) || 1;
+        // DIMJOGANG is stored in radians; a value over pi/2 is taken as degrees
+        let ja = Number(V.DIMJOGANG) || Math.PI / 4;
+        if (ja > Math.PI / 2 + 1e-9) ja = (ja * Math.PI) / 180;
+        ja = Math.max(0.1, Math.min(Math.PI / 2, ja));
+        // a small zig-zag at the jog point, 1.5 text heights high, then straight on to the override centre
+        const hgt = 1.5 * h, run = hgt / Math.tan(ja);
+        const tJ = Math.max(0, Math.min(r, dot(sub(J, c), d)));
+        const P1 = add(c, mul(d, tJ + run / 2));
+        const P2 = add(add(c, mul(d, tJ - run / 2)), mul(nrm, side * hgt));
+        out.line(q, P1, dimPart);
+        out.line(P1, P2, dimPart);
+        out.line(P2, O, dimPart);
+        drawArrow(q, unit(sub(P1, q)), arrow2);
+        textPos = userText ? o(11) : add(q, mul(d, 2 * st.asz + tw / 2 + g));
+        out.text(textPos, num('DIMTOH') ? hd : readable(Math.atan2(d[1], d[0])), label, txtPart, textOpts);
+        out.defpoint(rec.point(15));
+        out.defpoint(rec.point(10));
+        break;
+      }
       const dir = unit(sub(q, c));
       // DIMTIX: the label stays on the dimension line, centred (radius: halfway along it; diameter: at the centre)
       const pos = userText ? o(11) : num('DIMTIX') ? (radius ? mul(add(c, q), 0.5) : c) : add(q, mul(dir, 2 * st.asz + tw / 2 + g));
@@ -529,5 +558,61 @@ export function buildDimension(doc: DxfDocument, rec: DxfRecord, st: DimStyle): 
     default:
       return null;
   }
+  const breaks = readBreaks(rec);
+  if (breaks) applyBreaks(doc, rec, out.ents, breaks, 1.5 * st.txt);
   return { entities: out.ents, measurement, textMid: [textPos[0], textPos[1], elev], label, def10, size };
+}
+
+/**
+ * DIMBREAK: cut gaps in the dimension's lines where other objects cross them (all objects, chosen
+ * ones), or between manual break points. `gap` is the width of each gap.
+ */
+function applyBreaks(doc: DxfDocument, rec: DxfRecord, ents: DxfRecord[], br: NonNullable<ReturnType<typeof readBreaks>>, gap: number) {
+  let cutters: Seg[] = [];
+  if (br.mode === 'manual') {
+    cutters = [];
+  } else {
+    const handles = br.mode === 'objects' ? new Set(br.handles) : null;
+    for (const e of doc.entities) {
+      if (e === rec || e.type === 'DIMENSION' || (handles && !handles.has(e.handle ?? ''))) continue;
+      const s = entitySegs(e);
+      if (s) cutters.push(...s);
+    }
+  }
+  for (let i = ents.length - 1; i >= 0; i--) {
+    const e = ents[i];
+    if (e.type !== 'LINE') continue;
+    const a: P = [e.point(10)[0], e.point(10)[1]], b: P = [e.point(11)[0], e.point(11)[1]];
+    const L = len(sub(b, a));
+    if (L < 1e-9) continue;
+    const line: Seg = { k: 'line', a, b };
+    const cuts: [number, number][] = [];
+    if (br.mode === 'manual') {
+      for (const [p, q] of br.pairs) {
+        const t1 = dot(sub([p[0], p[1]], a), sub(b, a)) / (L * L), t2 = dot(sub([q[0], q[1]], a), sub(b, a)) / (L * L);
+        // only where the break points lie on this line
+        const off = (x: Vec3) => Math.abs((x[0] - a[0]) * (b[1] - a[1]) - (x[1] - a[1]) * (b[0] - a[0])) / L;
+        if (off(p) < gap && off(q) < gap) cuts.push([Math.min(t1, t2), Math.max(t1, t2)]);
+      }
+    } else {
+      for (const c of cutters) for (const t of intersectParams(line, c)) if (t > 1e-6 && t < 1 - 1e-6) cuts.push([t - gap / 2 / L, t + gap / 2 / L]);
+    }
+    if (!cuts.length) continue;
+    cuts.sort((x, y) => x[0] - y[0]);
+    const pieces: [number, number][] = [];
+    let from = 0;
+    for (const [c0, c1] of cuts) {
+      if (c0 > from + 1e-9) pieces.push([from, Math.min(1, c0)]);
+      from = Math.max(from, c1);
+    }
+    if (from < 1 - 1e-9) pieces.push([from, 1]);
+    const at = (t: number): Vec3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, e.point(10)[2]];
+    const made = pieces.map(([t0, t1]) => {
+      const c = e.clone();
+      c.setPoint(10, at(t0));
+      c.setPoint(11, at(t1));
+      return c;
+    });
+    ents.splice(i, 1, ...made);
+  }
 }

@@ -4,6 +4,20 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.8.0 — the remaining ZWCAD commands
+
+- New `DIMJOGGED` (JOG): jogged radius dimension. Arc or circle, centre location override, dimension line location, jog location; a small zig-zag at DIMJOGANG. Saved as a radius dimension drawn with the jog (the jog data is Vectra CAD XDATA): it opens anywhere, and Vectra CAD keeps the jog when it redraws it.
+- New `REVCLOUD`: `[Arc length/Object/Rectangular/Polygonal/Freehand/Style]` (Calligraphy style); Object turns a circle or polyline into a cloud.
+- New `BOUNDARY` (BO): a closed polyline around the area you pick, found from any lines, arcs, circles and polylines (islands too).
+- `HATCH` now finds its boundary the same way: areas made of separate lines and arcs work, not only closed polylines and circles.
+- New `DIMBREAK`: break dimension and extension lines where objects cross them, `[Multiple]`, objects or `[Auto/Manual/Remove]`.
+- Layers: `LOck` / `Unlock` (objects on a locked layer can't be selected for editing) and `stAte` (Save / Restore / Delete, for the session) in `LAYER`; new `LAYLCK` / `LAYULK`.
+- `UNDO` `BEgin` / `End`: everything in between is undone in one step.
+- `GROUP` `Order`. `POLYGON` `[Multiple/Concentric]`, `CIRCLE` `[Concentric]` (Offset, Multiple, Undo), `RAY` `[Bisect/Horizontal/Vertical/Angle]`.
+- `MATCHPROP` also copies a hatch's pattern, scale and angle.
+
+**Still not like ZWCAD:** DIMARC Leader, annotative styles, ELLIPSE Concentric, CHAMFER on polyline arc corners, GROUP / layer states saved in the file.
+
 ## 0.7.0 — commands work like ZWCAD (phase 3: utilities, layers, view and new commands)
 
 **New commands (ZWCAD steps and shortcuts)**

@@ -247,6 +247,7 @@ const TRANSFORMS: Record<string, Fn> = {
     const o = new Ocs(t, r.point(210, [0, 0, 1]));
     mapPoints(r, [10, 13, 14, 15], wcsPoint(t));
     mapPoints(r, [11, 12, 16], o.point);
+    mapPoints(r, [1011], wcsPoint(t)); // Vectra jog / break points (world positions)
     const type = r.num(70, 0) & 7;
     if (type !== 2 && type !== 5 && r.has(42)) r.set(42, r.num(42, 0) * t.s);
     for (const c of [50, 53]) if (r.has(c)) r.set(c, r.num(c, 0) + t.theta / DEG);
