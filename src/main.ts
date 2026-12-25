@@ -352,8 +352,17 @@ async function openFile(f: File) {
  */
 async function openBytes(bytes: Uint8Array, name: string, path: string | null = null) {
   const ver = dwgVersion(bytes);
+  const progress = (msg: string) => (statusInfo.textContent = msg);
   if (!ver) {
-    app.load(bytes, name);
+    document.body.classList.add('busy');
+    progress(`Opening ${name}…`);
+    // let the busy cursor and message show before parsing starts
+    await new Promise((r) => setTimeout(r, 30));
+    try {
+      await app.loadAsync(bytes, name, undefined, progress);
+    } finally {
+      document.body.classList.remove('busy');
+    }
     app.filePath = path;
     app.emit(app.onDocument);
     return;
@@ -365,7 +374,7 @@ async function openBytes(bytes: Uint8Array, name: string, path: string | null = 
     const dxf = await dwgToDxf(bytes);
     app.log(`Converted ${name} to DXF in ${(performance.now() - t0).toFixed(0)} ms.`);
     let fixes = { emptyTables: 0 };
-    app.load(dxf, name, (doc) => (fixes = repairLibreDwgDxf(doc)));
+    await app.loadAsync(dxf, name, (doc) => (fixes = repairLibreDwgDxf(doc)), progress);
     app.filePath = path; // a DWG path: Save asks for a .dxf name next to it
     if (fixes.emptyTables) app.log(`LibreDWG could not convert ${fixes.emptyTables} table(s) in this drawing; they are left out.`, 'warn');
     app.log(`Save writes ${name.replace(/\.dwg$/i, '.dxf')} (DXF, ${DWG_VERSIONS[ver] ?? ver}); DWG can't be written back.`, 'dim');

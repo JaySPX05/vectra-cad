@@ -69,6 +69,13 @@ export class History {
     return result;
   }
 
+  /** Record a transaction that was applied (and committed) before this history existed. */
+  adopt(tx: Tx): void {
+    if (tx.empty) return;
+    this.done.push(tx);
+    this.undone = [];
+  }
+
   undo(): Tx | null {
     const tx = this.done.pop();
     if (!tx) return null;

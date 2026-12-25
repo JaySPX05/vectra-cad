@@ -4,6 +4,17 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.4.1 — large drawings
+
+Huge drawings no longer freeze the app. Measured on a 256,000-object, 52 MB DXF:
+
+- **Opening** takes 6.9 s instead of 16.5 s, and the window stays responsive while the display is built (progress on the status bar).
+- **Moving the mouse** no longer redraws the drawing: the picture is kept and only the cursor, hover and selection are drawn over it (10 moves: 0.2 s instead of 34 s).
+- **Redrawing** takes 0.15–0.35 s instead of 3 s: plain lines of the same colour are drawn together, and objects smaller than a pixel become a dot.
+- **Panning and zooming** a slow drawing stretch the last picture at once, then redraw it sharp when you pause.
+- **Memory:** in drawings with 2,000+ objects, small circles and arcs use fewer segments (still smooth up to ~300× zoom); 1.4 GB → 0.9 GB here.
+- Reading DXF text is about twice as fast, and Roman S font mode no longer builds the display twice on open.
+
 ## 0.4.0 — editing commands, Options, printing
 
 **DWG**

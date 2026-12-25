@@ -51,6 +51,7 @@ export function fitView(v: View, b: [number, number, number, number] | null): Vi
 }
 
 const MM_TO_PX = 96 / 25.4;
+const BATCH_POINTS = 400;
 
 /** Convert a DXF linetype pattern to a canvas dash array + offset (in pixels). */
 export function dashArray(pattern: number[], unitPx: number): { dash: number[]; offset: number } | null {
@@ -88,9 +89,22 @@ function validate(arr: number[], offset: number) {
 
 export class Renderer {
   readonly ctx: CanvasRenderingContext2D;
-  constructor(public canvas: HTMLCanvasElement) {
+  /**
+   * `cache`: keep the drawn picture and reuse it while only the overlay changes (cursor, hover,
+   * selection), and stretch it while a slow drawing is panned or zoomed.
+   */
+  constructor(public canvas: HTMLCanvasElement, private cache = false) {
     this.ctx = canvas.getContext('2d')!;
   }
+  /** Called when a pan / zoom of a slow drawing has paused: redraw for the full picture. */
+  onSettle: (() => void) | null = null;
+  private base: HTMLCanvasElement | null = null;
+  private baseScene: Scene | null = null;
+  private baseKey = '';
+  private baseView: View | null = null;
+  private baseMs = 0;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
+  private settleDue = false;
 
   private fg = '#ffffff';
   private bg = '#212830';
@@ -185,6 +199,60 @@ export class Renderer {
     this.mono = !!o.mono;
     this.bg = o.dark ? '#212830' : '#ffffff';
     this.fg = o.dark ? '#ffffff' : '#000000';
+    if (!this.cache) {
+      this.drawScene(scene, v, o, dpr);
+    } else {
+      const key = [scene.rev, o.dark, o.lineweights, o.visualStyle, o.mono, o.minLine, dpr, this.canvas.width, this.canvas.height].join('|');
+      const same = this.base && this.baseScene === scene && this.baseKey === key;
+      const bv = this.baseView;
+      const sameView = same && bv && bv.cx === v.cx && bv.cy === v.cy && bv.s === v.s && bv.w === v.w && bv.h === v.h;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (sameView) {
+        ctx.drawImage(this.base!, 0, 0);
+      } else if (same && bv && bv.w === v.w && bv.h === v.h && this.baseMs > 50 && !this.settleDue) {
+        // slow drawing being panned / zoomed: stretch the last picture now, redraw once it pauses
+        const k = v.s / bv.s;
+        const dx = dpr * ((v.w / 2) * (1 - k) + (bv.cx - v.cx) * v.s);
+        const dy = dpr * ((v.h / 2) * (1 - k) - (bv.cy - v.cy) * v.s);
+        ctx.fillStyle = this.bg;
+        ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+        ctx.drawImage(this.base!, dx, dy, this.base!.width * k, this.base!.height * k);
+        clearTimeout(this.settleTimer);
+        this.settleTimer = setTimeout(() => {
+          this.settleDue = true;
+          this.onSettle?.();
+        }, 200);
+      } else {
+        this.settleDue = false;
+        const t0 = performance.now();
+        this.drawScene(scene, v, o, dpr);
+        this.baseMs = performance.now() - t0;
+        const b = (this.base ??= document.createElement('canvas'));
+        if (b.width !== this.canvas.width || b.height !== this.canvas.height) {
+          b.width = this.canvas.width;
+          b.height = this.canvas.height;
+        }
+        const bctx = b.getContext('2d')!;
+        bctx.setTransform(1, 0, 0, 1, 0, 0);
+        bctx.clearRect(0, 0, b.width, b.height);
+        bctx.drawImage(this.canvas, 0, 0);
+        this.baseScene = scene;
+        this.baseKey = key;
+        this.baseView = { ...v };
+      }
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (o.selection.size || o.hover) {
+      for (const g of scene.items) {
+        if (o.selection.has(g.rec)) this.drawGeom(g, v, o, dpr, 'select');
+        else if (o.hover === g.rec) this.drawGeom(g, v, o, dpr, 'hover');
+      }
+    }
+  }
+
+  /** Everything in the scene (no highlights). */
+  private drawScene(scene: Scene, v: View, o: RenderOptions, dpr: number): void {
+    const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = this.bg;
     ctx.fillRect(0, 0, v.w, v.h);
@@ -192,16 +260,80 @@ export class Renderer {
     const pad = 2 / v.s;
     const visible = (b: [number, number, number, number] | null, n: number) =>
       (!b && n > 0) || (!!b && !(b[2] < vb[0] - pad || b[0] > vb[2] + pad || b[3] < vb[1] - pad || b[1] > vb[3] + pad));
-    if ((o.visualStyle ?? 'wireframe') === 'wireframe') {
-      for (const g of scene.items) if (visible(g.bbox, g.prims.length)) this.drawGeom(g, v, o, dpr, null);
-    } else {
+    if ((o.visualStyle ?? 'wireframe') !== 'wireframe') {
       // painter's algorithm: every primitive, farthest first
       for (const { g, p } of scene.depthOrder()) if (visible(g.bbox, g.prims.length)) this.drawPrim(p, v, o, dpr, null);
+      return;
     }
+    // Plain solid lines of the same colour and width go into one path (one stroke() for thousands
+    // of lines); objects smaller than a pixel become a dot. Draw order is kept: a batch is
+    // stroked before anything else is drawn.
+    const s = v.s, ox = v.w / 2 - v.cx * s, oy = v.h / 2 + v.cy * s;
+    const keys = new Map<Style, string | null>();
+    const keyOf = (st: Style): string | null => {
+      let k = keys.get(st);
+      if (k === undefined) {
+        k = st.linetype && dashArray(st.linetype.pattern, st.ltScale * s) ? null : `${this.css(st.color)} ${this.lineWidth(st, o)}`;
+        keys.set(st, k);
+      }
+      return k;
+    };
+    let batch: string | null = null;
+    let used = 0;
+    const flush = () => {
+      if (batch === null) return;
+      ctx.stroke();
+      batch = null;
+    };
+    const start = (k: string, st: Style) => {
+      // a few hundred points per path: very long paths are slower to stroke than many short ones
+      if (batch === k && used < BATCH_POINTS) return;
+      used = 0;
+      flush();
+      ctx.strokeStyle = this.css(st.color);
+      ctx.lineWidth = this.lineWidth(st, o);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      batch = k;
+    };
     for (const g of scene.items) {
-      if (o.selection.has(g.rec)) this.drawGeom(g, v, o, dpr, 'select');
-      else if (o.hover === g.rec) this.drawGeom(g, v, o, dpr, 'hover');
+      const b = g.bbox;
+      if (!visible(b, g.prims.length)) continue;
+      const first = g.prims[0];
+      if (b && first && (b[2] - b[0]) * s < 1 && (b[3] - b[1]) * s < 1 && first.k !== 'xline') {
+        const k = keyOf(first.style) ?? `${this.css(first.style.color)} ${this.lineWidth(first.style, o)}`;
+        start(k, first.style);
+        const x = b[0] * s + ox, y = oy - b[1] * s;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 0.5, y);
+        used += 2;
+        continue;
+      }
+      for (const p of g.prims) {
+        const k = p.k === 'line' && p.width === undefined ? keyOf(p.style) : null;
+        if (k === null || p.k !== 'line') {
+          flush();
+          this.drawPrim(p, v, o, dpr, null);
+          continue;
+        }
+        start(k, p.style);
+        const pts = p.pts;
+        used += pts.length / 2;
+        ctx.moveTo(pts[0] * s + ox, oy - pts[1] * s);
+        for (let i = 2; i < pts.length; i += 2) ctx.lineTo(pts[i] * s + ox, oy - pts[i + 1] * s);
+        if (p.closed) ctx.closePath();
+        if (pts.length === 2) ctx.lineTo(pts[0] * s + ox + 0.01, oy - pts[1] * s);
+      }
     }
+    flush();
+  }
+
+  /** Stroke width in pixels for a style with no world width (as setStroke). */
+  private lineWidth(st: Style, o: RenderOptions): number {
+    const min = o.minLine ?? 1;
+    return o.lineweights ? Math.max(min, st.lineweight * (o.mmToPx ?? MM_TO_PX)) : min;
   }
 
   /** Draw transient primitives (command previews) in the given colour mode. */

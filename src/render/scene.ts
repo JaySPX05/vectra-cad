@@ -4,6 +4,7 @@ import { buildEntity, createEnv, type Env } from './geometry';
 import { emptyBox, type EntityGeom, type Prim, type Prim3, primBox, projectPrim } from './prims';
 import { TOP_INHERIT } from './style';
 import { IDENTITY, type Mat } from '../geom/ocs';
+import { setArcTolerance } from '../geom/tessellate';
 import type { Vec3 } from '../dxf/record';
 
 type Box = [number, number, number, number];
@@ -25,10 +26,42 @@ export class Scene {
   rot: Mat = IDENTITY;
   private order: { g: EntityGeom; p: Prim }[] | null = null;
   private worldBox: [Vec3, Vec3] | null | undefined;
+  /** Bumped whenever anything drawn changes (the renderer caches the picture until it does). */
+  rev = 0;
+  /** Circle / arc tolerance for this drawing (see setArcTolerance), fixed when it is opened. */
+  private arcTol = 0;
 
-  constructor(public doc: DxfDocument) {
+  constructor(public doc: DxfDocument, build = true) {
     this.env = createEnv(doc);
-    this.rebuildAll();
+    this.arcTol = arcToleranceFor(this.modelEntities());
+    if (build) this.rebuildAll();
+  }
+
+  /**
+   * Build a scene in slices, giving the browser a turn every ~50 ms, so opening a huge drawing
+   * doesn't freeze the window ("Not responding"). `progress` gets the fraction done.
+   */
+  static async create(doc: DxfDocument, progress?: (f: number) => void): Promise<Scene> {
+    const sc = new Scene(doc, false);
+    sc.env.styles.reset();
+    sc.env.fonts.reset();
+    const recs = sc.modelEntities();
+    const items: EntityGeom[] = new Array(recs.length);
+    let t = performance.now();
+    for (let i = 0; i < recs.length; i++) {
+      items[i] = sc.build(recs[i]);
+      if ((i & 255) === 0 && performance.now() - t > 50) {
+        progress?.(i / recs.length);
+        await new Promise((r) => setTimeout(r, 0));
+        t = performance.now();
+      }
+    }
+    sc.items = items;
+    sc.byRec = new Map(items.map((g) => [g.rec, g]));
+    sc.computeExtents();
+    sc.reindex();
+    sc.rev++;
+    return sc;
   }
 
   /** Model space: ENTITIES section records not flagged as paper space (67=1). */
@@ -38,6 +71,7 @@ export class Scene {
 
   private build(rec: DxfRecord): EntityGeom {
     const prims3: Prim3[] = [];
+    setArcTolerance(this.arcTol);
     try {
       buildEntity(this.env, rec, { m: IDENTITY, inh: TOP_INHERIT, depth: 0, inBlock: false, stack: [] }, prims3);
     } catch (err) {
@@ -58,6 +92,8 @@ export class Scene {
 
   /** Change the view rotation: reproject everything and rebuild the spatial index. */
   setView(rot: Mat): void {
+    if (this.items.length && rot.length === this.rot.length && rot.every((v, i) => v === this.rot[i])) return; // already projected so
+    this.rev++;
     this.rot = rot;
     for (const g of this.items) this.project(g);
     this.order = null;
@@ -95,6 +131,7 @@ export class Scene {
   }
 
   rebuildAll(): void {
+    this.rev++;
     this.env.styles.reset();
     this.env.fonts.reset();
     this.env.unsupported.clear();
@@ -108,6 +145,7 @@ export class Scene {
 
   /** Re-generate one entity (after an edit), or add it if new. */
   rebuild(rec: DxfRecord): void {
+    this.rev++;
     this.order = null;
     this.worldBox = undefined;
     const old = this.byRec.get(rec);
@@ -122,6 +160,7 @@ export class Scene {
   }
 
   remove(rec: DxfRecord): void {
+    this.rev++;
     this.order = null;
     this.worldBox = undefined;
     const old = this.byRec.get(rec);
@@ -133,6 +172,7 @@ export class Scene {
 
   /** Re-sync with the entity list after structural edits (keeps draw order = file order). */
   sync(): void {
+    this.rev++;
     const recs = this.modelEntities();
     const set = new Set(recs);
     for (const r of [...this.byRec.keys()]) if (!set.has(r)) this.remove(r);
@@ -400,4 +440,23 @@ function faceEdgeDistance(pts: number[], edges: number, x: number, y: number): n
     d = Math.min(d, segDist(x, y, pts[i * 2], pts[i * 2 + 1], pts[j * 2], pts[j * 2 + 1]) * k);
   }
   return d;
+}
+
+/**
+ * Arc tolerance from the size of a drawing: 2e-6 of its diagonal, which is invisible at extents and
+ * about a pixel zoomed in 300 times. 1st-99th percentile of the insertion points, so a few stray
+ * far-away objects don't make circles coarse. Small drawings (< 2000 objects) keep full VIEWRES.
+ */
+function arcToleranceFor(recs: DxfRecord[]): number {
+  if (recs.length < 2000) return 0;
+  const xs: number[] = [], ys: number[] = [];
+  for (const r of recs) {
+    const p = r.point(10);
+    if (Number.isFinite(p[0]) && Number.isFinite(p[1])) { xs.push(p[0]); ys.push(p[1]); }
+  }
+  if (xs.length < 2) return 0;
+  xs.sort((a, b) => a - b);
+  ys.sort((a, b) => a - b);
+  const lo = Math.floor(xs.length * 0.01), hi = Math.ceil(xs.length * 0.99) - 1;
+  return Math.hypot(xs[hi] - xs[lo], ys[hi] - ys[lo]) * 2e-6;
 }

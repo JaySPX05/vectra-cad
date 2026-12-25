@@ -12,17 +12,30 @@ export function setViewRes(v: number): void {
 }
 export const getViewRes = (): number => viewRes;
 
-function segCount(sweep: number): number {
-  // the epsilon keeps counts stable when a sweep picks up float noise (e.g. after rotation)
-  return Math.max(4, Math.ceil((Math.abs(sweep) / TAU) * SEGS_PER_CIRCLE - 1e-6));
+let arcTol = 0;
+/**
+ * Largest gap (world units) allowed between a circle and its segments; 0 = always VIEWRES segments.
+ * Scenes set it from the drawing size so the many small circles of a huge drawing stay cheap.
+ */
+export function setArcTolerance(t: number): void {
+  arcTol = t > 0 && Number.isFinite(t) ? t : 0;
 }
 
-/** Counter-clockwise arc from start to end angle (radians) in the XY plane at z. */
-export function arcPoints(c: Vec3, r: number, start: number, end: number): Vec3[] {
+/** Segments for a sweep; with a world radius, fewer when the circle is small next to the tolerance. */
+function segCount(sweep: number, worldR = 0): number {
+  let perCircle = SEGS_PER_CIRCLE;
+  if (arcTol > 0 && worldR > arcTol) perCircle = Math.min(perCircle, Math.max(16, Math.ceil(Math.PI / Math.acos(1 - arcTol / worldR))));
+  else if (arcTol > 0 && worldR > 0) perCircle = Math.min(perCircle, 16);
+  // the epsilon keeps counts stable when a sweep picks up float noise (e.g. after rotation)
+  return Math.max(4, Math.ceil((Math.abs(sweep) / TAU) * perCircle - 1e-6));
+}
+
+/** Counter-clockwise arc from start to end angle (radians) in the XY plane at z. `scale`: block -> world scale. */
+export function arcPoints(c: Vec3, r: number, start: number, end: number, scale = 0): Vec3[] {
   let sweep = end - start;
   while (sweep <= 0) sweep += TAU;
   if (sweep > TAU) sweep = TAU;
-  const n = segCount(sweep);
+  const n = segCount(sweep, r * scale);
   const out: Vec3[] = new Array(n + 1);
   for (let i = 0; i <= n; i++) {
     const a = start + (sweep * i) / n;
@@ -32,8 +45,8 @@ export function arcPoints(c: Vec3, r: number, start: number, end: number): Vec3[
 }
 
 /** Closed circle without the duplicated end point. */
-export function circlePoints(c: Vec3, r: number): Vec3[] {
-  const pts = arcPoints(c, r, 0, TAU);
+export function circlePoints(c: Vec3, r: number, scale = 0): Vec3[] {
+  const pts = arcPoints(c, r, 0, TAU, scale);
   pts.pop();
   return pts;
 }

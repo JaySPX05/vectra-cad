@@ -9,6 +9,7 @@ import { type Prim, type Prim3, projectPrim } from '../render/prims';
 import { TOP, isTopView, orbitDir, project, rayToPlane, unproject, viewFromVport, viewRotation } from '../geom/view';
 import { Ucs, readUcs, writeUcs } from '../model/ucs';
 import { convertToRomans } from '../model/fonts';
+import { Tx } from '../edit/history';
 import type { DynText } from '../dims/dynamic';
 import { romansForced } from '../render/text';
 import { Editor } from '../edit/editor';
@@ -214,7 +215,8 @@ export class App {
   private orbit: { x: number; y: number; dir: Vec3 } | null = null;
 
   constructor(public canvas: HTMLCanvasElement) {
-    this.renderer = new Renderer(canvas);
+    this.renderer = new Renderer(canvas, true);
+    this.renderer.onSettle = () => this.redraw();
     this.bindEvents();
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
     this.resize();
@@ -238,11 +240,43 @@ export class App {
     if (unsup.length) this.log(`Not drawn: ${unsup.map(([k, v]) => `${k} ×${v}`).join(', ')}`, 'warn');
   }
 
-  setDocument(doc: DxfDocument, name: string): void {
+  /**
+   * As load(), for big files: the display is built in slices so the window stays responsive,
+   * with progress on the status line.
+   */
+  async loadAsync(bytes: Uint8Array, name: string, prepare?: (doc: DxfDocument) => void, progress?: (msg: string) => void): Promise<void> {
+    const t0 = performance.now();
+    const doc = parseDxf(bytes);
+    prepare?.(doc);
+    // Roman S mode: convert before the display is built (applyRomans afterwards would build it twice)
+    const romans = romansForced() ? new Tx('Roman S fonts') : null;
+    const rs = romans ? convertToRomans(doc, romans) : { styles: 0, mtext: 0 };
+    romans?.commit();
+    const t1 = performance.now();
+    let shown = -1;
+    const scene = await Scene.create(doc, (f) => {
+      const pc = Math.floor(f * 10) * 10;
+      if (pc !== shown) progress?.(`Opening ${name}: ${(shown = pc)}%`);
+    });
+    if (!this.isPristine) this.openTab();
+    this.setDocument(doc, name, scene);
+    const t2 = performance.now();
+    if (romans && !romans.empty) {
+      this.editor.history.adopt(romans);
+      this.emit(this.onDocument);
+      this.log(`Fonts: ${rs.styles} text style(s) set to romans.shx${rs.mtext ? `, font switches removed from ${rs.mtext} MTEXT` : ''} (Undo to revert).`);
+    }
+    const ver = ACAD_VERSIONS[doc.version] ?? doc.version;
+    this.log(`Opened ${name} — ${ver} (${doc.version}), ${this.scene.items.length} model-space entities. Parse ${(t1 - t0).toFixed(0)} ms, regen ${(t2 - t1).toFixed(0)} ms.`);
+    const unsup = [...this.scene.env.unsupported];
+    if (unsup.length) this.log(`Not drawn: ${unsup.map(([k, v]) => `${k} ×${v}`).join(', ')}`, 'warn');
+  }
+
+  setDocument(doc: DxfDocument, name: string, scene?: Scene): void {
     this.doc = doc;
     this.fileName = name;
     this.filePath = null;
-    this.scene = new Scene(doc);
+    this.scene = scene ?? new Scene(doc);
     this.editor = new Editor(doc, this.scene);
     this.editor.onChanged = () => {
       this.dirtyFile = true;

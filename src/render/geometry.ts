@@ -36,10 +36,11 @@ function polyPrim(m: Mat, pts: Vec3[], closed: boolean, style: Style, width?: nu
   if (pts.length < 2) return null;
   const flat: number[] = new Array(pts.length * 3);
   for (let i = 0; i < pts.length; i++) {
-    const q = apply(m, pts[i]);
-    flat[i * 3] = q[0];
-    flat[i * 3 + 1] = q[1];
-    flat[i * 3 + 2] = q[2];
+    // apply(m, p) inlined: no temporary array per point (huge drawings have millions)
+    const p = pts[i], x = p[0], y = p[1], z = p[2] ?? 0;
+    flat[i * 3] = m[0] * x + m[1] * y + m[2] * z + m[3];
+    flat[i * 3 + 1] = m[4] * x + m[5] * y + m[6] * z + m[7];
+    flat[i * 3 + 2] = m[8] * x + m[9] * y + m[10] * z + m[11];
   }
   return { k: 'line', pts: flat, closed, style, width };
 }
@@ -154,12 +155,12 @@ const BUILDERS: Record<string, Builder> = {
 
   CIRCLE(_e, r, ctx, st, out) {
     const c = r.point(10);
-    push(out, polyPrim(ocsMat(ctx, r), circlePoints(c, r.num(40, 0)), true, st));
+    push(out, polyPrim(ocsMat(ctx, r), circlePoints(c, r.num(40, 0), linearScale(ctx.m)), true, st));
   },
 
   ARC(_e, r, ctx, st, out) {
     const c = r.point(10);
-    push(out, polyPrim(ocsMat(ctx, r), arcPoints(c, r.num(40, 0), r.num(50, 0) * DEG, r.num(51, 360) * DEG), false, st));
+    push(out, polyPrim(ocsMat(ctx, r), arcPoints(c, r.num(40, 0), r.num(50, 0) * DEG, r.num(51, 360) * DEG, linearScale(ctx.m)), false, st));
   },
 
   ELLIPSE(_e, r, ctx, st, out) {
