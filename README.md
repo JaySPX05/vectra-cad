@@ -322,7 +322,7 @@ monochrome and lineweights, with a preview. `PLOT` (Ctrl+P) prints through the s
 - ZWCAD-style command line (`HELP` lists them all): `LINE PLINE RECTANG CIRCLE ARC SPLINE POINT HATCH TEXT MTEXT MLEADER CENTERMARK MOVE COPY ROTATE SCALE STRETCH MIRROR OFFSET ARRAY ARRAYRECT ARRAYPOLAR ALIGN TRIM EXTEND FILLET EXPLODE PEDIT JOIN ERASE BLOCK INSERT QSELECT UNDO REDO REDRAW ZOOM PAN DIST ID LIST LAYER COLOR LINETYPE LTSCALE PROPERTIES REGEN VIEWRES CURSORSIZE OPTIONS PAGESETUP PLOT EXPORTPDF`.
   The drawing and modify commands follow ZWCAD 2026 step by step: the same prompts in the same order, the same options
   (type the capital letters: `CE` = CEnter, `S` = Second pt, `3P`), and every command answers to ZWCAD's shortcuts
-  (L, PL, REC, C, A, T, DT, M, CO, RO, SC, S, MI, O, AR, AL, TR, EX, F, X, PE, J, H, B, I, MLD, LE…). Dimension commands too (DLI, DAL, DRA, DDI, DAN, DOR, DAR, DBA, DCO, DED, DIMTED, DCE, DOV, DIMSPACE). See CHANGELOG 0.5.0 and 0.6.0 for each command's options.
+  (L, PL, REC, C, A, T, DT, M, CO, RO, SC, S, MI, O, AR, AL, TR, EX, F, X, PE, J, H, B, I, MLD, LE…). Dimension commands too (DLI, DAL, DRA, DDI, DAN, DOR, DAR, DBA, DCO, DED, DIMTED, DCE, DOV, DIMSPACE). Utilities too: EL, POL, XL, DO, CHA, BR, LEN, DIV, ME, MA, DR, OO, ED, G, W, PU, AA, OS, Z, LA, U, plus the LAYOFF / LAYISO / LAYMCH layer tools. See CHANGELOG 0.5.0, 0.6.0 and 0.7.0 for each command's options.
 - TRIM, EXTEND, FILLET, OFFSET, PEDIT and EXPLODE work on lines, arcs, circles and lightweight polylines (with arcs)
   in the world XY plane. FILLET joins two lines. MIRROR keeps text readable (MIRRTEXT 0).
 - `HATCH`: pick a point inside a closed polyline or circle (the smallest one around it; closed shapes inside it

@@ -1,6 +1,7 @@
 import type { VarValue } from '../dims/style';
 import type { DxfRecord, Vec3 } from '../dxf/record';
 import { parseDxf } from '../dxf/parser';
+import { expandGroups } from '../model/groups';
 import { writeDxf } from '../dxf/writer';
 import { DxfDocument, ACAD_VERSIONS } from '../model/database';
 import { Scene } from '../render/scene';
@@ -195,6 +196,9 @@ export class App {
   orbitMode = false;
   /** PAN command: left-drag pans the view. */
   panMode = false;
+  /** ZOOM real time: left-drag up / down zooms in / out. */
+  zoomMode = false;
+  private zoomDrag: { y: number; s: number } | null = null;
   /** Current user coordinate system (mirrors the drawing's $UCSORG/$UCSXDIR/$UCSYDIR). */
   ucs: Ucs = Ucs.WORLD;
   private ucsHistory: Ucs[] = [];
@@ -971,6 +975,8 @@ export class App {
   select(recs: DxfRecord[], mode: 'add' | 'remove' | 'replace' = 'add') {
     this.inspected = null;
     if (mode === 'replace') this.selection.clear();
+    // a member of a selectable group brings the whole group
+    if (this.doc) recs = expandGroups(this.doc, recs);
     for (const r of recs) mode === 'remove' ? this.selection.delete(r) : this.selection.add(r);
     this.emit(this.onSelection);
     this.redraw();
@@ -1032,6 +1038,12 @@ export class App {
       // orbit: Shift + middle drag (AutoCAD), or left drag in orbit mode
       e.preventDefault();
       this.orbit = { x: px, y: py, dir: this.viewDirection };
+      return;
+    }
+    if (e.button === 0 && this.zoomMode) {
+      e.preventDefault();
+      this.zoomDrag = { y: py, s: this.view.s };
+      this.autoFit = false;
       return;
     }
     if (e.button === 1 || e.button === 2 || (e.button === 0 && (this.spaceDown || this.panMode))) {
@@ -1101,6 +1113,11 @@ export class App {
       const k = 0.008;
       this.setViewDir(orbitDir(this.orbit.dir, -(px - this.orbit.x) * k, (py - this.orbit.y) * k));
     }
+    if (this.zoomDrag) {
+      // up = in, down = out, about the centre of the view
+      this.view = { ...this.view, s: Math.min(1e12, Math.max(1e-12, this.zoomDrag.s * Math.exp((this.zoomDrag.y - py) / 150))) };
+      this.redraw();
+    }
     if (this.pan) {
       this.view.cx = this.pan.cx - (px - this.pan.x) / this.view.s;
       this.view.cy = this.pan.cy + (py - this.pan.y) / this.view.s;
@@ -1118,6 +1135,10 @@ export class App {
   private mouseUp(e: MouseEvent) {
     if (this.orbit) {
       this.orbit = null;
+      return;
+    }
+    if (this.zoomDrag) {
+      this.zoomDrag = null;
       return;
     }
     if (this.pan && (e.button === 1 || e.button === 2 || e.button === 0)) {

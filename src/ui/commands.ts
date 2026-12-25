@@ -26,6 +26,7 @@ import { MORE_COMMANDS } from './commands-modify';
 import { DRAW_COMMANDS } from './commands-draw';
 import { EDIT_COMMANDS } from './commands-edit';
 import { DIM_COMMANDS } from './commands-dim';
+import { MORE_ZW_COMMANDS } from './commands-more';
 
 const DEG = Math.PI / 180;
 
@@ -1175,7 +1176,7 @@ export function matchKeyword(keywords: string[] | undefined, text: string): stri
 /** Every command once; a later definition of the same name (the ZWCAD-style rewrites) replaces an earlier one. */
 const ALL_COMMANDS: CommandDef[] = (() => {
   const byName = new Map<string, CommandDef>();
-  for (const c of [...COMMANDS, ...MORE_COMMANDS, ...DRAW_COMMANDS, ...EDIT_COMMANDS, ...DIM_COMMANDS]) byName.set(c.name, c);
+  for (const c of [...COMMANDS, ...MORE_COMMANDS, ...DRAW_COMMANDS, ...EDIT_COMMANDS, ...DIM_COMMANDS, ...MORE_ZW_COMMANDS]) byName.set(c.name, c);
   return [...byName.values()];
 })();
 const LOOKUP = new Map<string, CommandDef>();

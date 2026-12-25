@@ -84,7 +84,7 @@ const after = await ev(() => {
 check(after.xs.filter((x) => near(x, 120)).length === 2 && after.xs.filter((x) => near(x, 0)).length === 2, `STRETCH moved the 2 right-hand vertices to x=120 (${after.xs.join(', ')})`);
 check(near(after.m, 120), `STRETCH re-measured the dimension (${after.m})`);
 await shot('01_stretch');
-await type('UNDO');
+await type('U'); // ZWCAD: U undoes one step; UNDO asks how many
 check(near(await ev(() => window.__app.doc.entities.find((e) => e.type === 'DIMENSION').num(42, 0)), 100), 'UNDO restores the stretch');
 
 // ---- MOVE preview must not move the dimension's block -------------------------------------------------------

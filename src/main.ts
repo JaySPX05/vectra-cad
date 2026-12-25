@@ -124,7 +124,7 @@ const themeT = toggle('◐', 'Dark / light background', () => app.dark, (v) => {
   document.documentElement.dataset.theme = v ? 'dark' : 'light';
 });
 
-const undoBtn = h('button.tbtn', { title: 'Undo (Ctrl+Z)', onclick: () => cmd.run('UNDO') }, '↶ Undo');
+const undoBtn = h('button.tbtn', { title: 'Undo (Ctrl+Z)', onclick: () => cmd.run('U') }, '↶ Undo');
 const redoBtn = h('button.tbtn', { title: 'Redo (Ctrl+Y)', onclick: () => cmd.run('REDO') }, '↷ Redo');
 // view presets, visual styles and orbit
 const viewSel = h('select.inp.toolbar-select', { title: 'View direction (VIEW)' },
@@ -423,7 +423,7 @@ window.addEventListener('keydown', (e) => {
   if (document.querySelector('.modal-back')) return;
   const k = e.key;
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && k.toLowerCase() === 'z') { e.preventDefault(); cmd.run('UNDO'); return; }
+  if (mod && k.toLowerCase() === 'z') { e.preventDefault(); cmd.run('U'); return; }
   if (mod && (k.toLowerCase() === 'y' || (e.shiftKey && k.toLowerCase() === 'z'))) { e.preventDefault(); cmd.run('REDO'); return; }
   if (mod && k.toLowerCase() === 's') { e.preventDefault(); app.save(e.shiftKey); return; }
   if (mod && k.toLowerCase() === 'o') { e.preventDefault(); openDialog(); return; }
@@ -480,7 +480,7 @@ if (desktop) {
       case 'pdf': return cmd.run('EXPORTPDF');
       case 'pageSetup': return cmd.run('PAGESETUP');
       case 'options': return cmd.run('OPTIONS');
-      case 'undo': return cmd.run('UNDO');
+      case 'undo': return cmd.run('U');
       case 'redo': return cmd.run('REDO');
       case 'selectAll': return cmd.run('SELECTALL');
       case 'zoomExtents': return app.zoomExtents();

@@ -4,6 +4,34 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.7.0 — commands work like ZWCAD (phase 3: utilities, layers, view and new commands)
+
+**New commands (ZWCAD steps and shortcuts)**
+- `ELLIPSE` (EL): axis endpoints or `[Arc/Center]`, other axis or `[Rotation]`; arcs by start / end angle, `[Parameter]` or `[Included angle]`.
+- `POLYGON` (POL): sides, centre with `[Inscribed in circle/Circumscribed about circle]`, or `[Edge]`.
+- `XLINE` (XL): `[Hor/Ver/Ang/Bisect/Offset]`; `RAY`; `DONUT` (DO).
+- `CHAMFER` (CHA): `[Undo/Polyline/Distance/Angle/Trim/mEthod/Multiple]`.
+- `BREAK` (BR): object, second point or `[First point]`. `LENGTHEN` (LEN): `[DElta/Percent/Total/DYnamic]`.
+- `DIVIDE` (DIV) / `MEASURE` (ME): points or `[Block]` (aligned or not).
+- `MATCHPROP` (MA): layer, colour, linetype and scale, lineweight, thickness, text style and height, dimension style.
+- `DRAWORDER` (DR): `[Above objects/Under objects/Front/Back]`. `OOPS` (OO) brings back the last erased objects.
+- `TEXTEDIT` (ED, DDEDIT): edit text, multiline text and dimension text one after another.
+- `GROUP` (G): `[?/Order/Add/Remove/Explode/REName/Selectable/Create]`, saved as AutoCAD groups; picking a member selects the group. `UNGROUP`.
+- `WBLOCK` (W): the selected objects, a block, or the whole drawing to a new DXF file.
+- `PURGE` (PU): unused blocks, layers, linetypes, text and dimension styles, zero-length geometry and empty text, with name patterns and Yes/No per name.
+- `AREA` (AA): points or `[Object/Add area/Subtract area]`.
+- Layer tools: `LAYOFF`, `LAYON`, `LAYFRZ`, `LAYTHW`, `LAYISO`, `LAYUNISO`, `LAYMCH`, `LAYCUR`.
+- `OSNAP` (OS) opens the object snap settings; `-OSNAP` takes END,MID,CEN… at the command line.
+
+**Changed to ZWCAD's steps**
+- `ZOOM` (Z): window, `nX`, `[All/Center/Dynamic/Extents/Previous/Scale/Window/Object]`, Enter = real time (drag up / down).
+- `LAYER` (LA, -LAYER): `[?/Make/Set/New/ON/OFF/Color/Ltype/Freeze/Thaw]` at the command line (the Layers panel is still on the left).
+- `UNDO`: a number of steps or `[Auto/Control/BEgin/End/Mark/Back]`; `U` (and Ctrl+Z) undoes one step.
+- `DIST` (DI): `[Multiple points]` and ZWCAD's Distance / Angle / Delta report. `ID` shows X, Y and Z. `ERASE` reports what it found.
+
+**Not yet like ZWCAD:** ELLIPSE / POLYGON Concentric and Multiple, RAY's extra options, CHAMFER of polyline arcs, MATCHPROP Settings dialog and hatch,
+GROUP Order, layer Lock / Unlock, Plot and stAte, UNDO BEgin / End grouping, REVCLOUD, BOUNDARY. WBLOCK keeps the original objects in the drawing.
+
 ## 0.6.0 — commands work like ZWCAD (phase 2: dimensions)
 
 Dimension commands follow ZWCAD 2026 step by step, with ZWCAD's options and shortcuts.

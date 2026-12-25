@@ -101,6 +101,10 @@ export class History {
     this.onChange(tx, 'redo');
     return tx;
   }
+  /** Number of steps that can be undone (UNDO Mark / Back). */
+  get depth() {
+    return this.done.length;
+  }
   get canUndo() {
     return this.done.length > 0;
   }
