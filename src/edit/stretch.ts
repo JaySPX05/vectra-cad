@@ -31,6 +31,16 @@ export function stretchEntity(r: DxfRecord, inside: (p: Vec3) => boolean, dx: nu
   // defining points: endpoints / vertices / definition points, not midpoints, quadrants or the label
   const defining = grips.filter((g) => !g.move && g.id !== 'q' && g.id !== 'd11');
   const hit = defining.filter(isIn);
+  if (r.type === 'DIMENSION') {
+    // the value moves when it is inside the window; on its own it takes the dimension line along
+    const text = grips.find((g) => g.id === 'd11');
+    const textIn = !!text && isIn(text);
+    if (!hit.length && !textIn) return 'none';
+    if (hit.length === defining.length) return move();
+    for (const g of hit) applyGrip(r, g, g.x + dx, g.y + dy);
+    if (text && textIn) applyGrip(r, { ...text, withLine: !hit.some((g) => g.id === 'd10') }, text.x + dx, text.y + dy);
+    return 'stretched';
+  }
   if (!hit.length) return 'none';
   if (hit.length === defining.length) return move();
   if (r.type === 'ARC') return stretchArc(r, inside, dx, dy);

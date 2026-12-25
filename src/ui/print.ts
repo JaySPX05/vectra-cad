@@ -122,9 +122,10 @@ export function openPageSetup(app: App, then?: 'print' | 'pdf') {
     title: 'Pick the two corners of the area to print', onclick: async () => {
       m.close();
       try {
-        const a = await app.getPoint('Specify first corner of print area', { noSnap: true });
+        // object snaps work here (endpoints etc.), as in ZWCAD's plot window pick
+        const a = await app.getPoint('Specify first corner of print area');
         if (!Array.isArray(a)) return;
-        const b = await app.getPoint('Specify opposite corner', { boxFrom: a, noSnap: true });
+        const b = await app.getPoint('Specify opposite corner', { boxFrom: a });
         if (!Array.isArray(b)) return;
         const pa = project(app.scene.rot, app.ucs.toWcs(a)), pb = project(app.scene.rot, app.ucs.toWcs(b));
         setup = { ...s, area: 'window', window: [Math.min(pa[0], pb[0]), Math.min(pa[1], pb[1]), Math.max(pa[0], pb[0]), Math.max(pa[1], pb[1])] };

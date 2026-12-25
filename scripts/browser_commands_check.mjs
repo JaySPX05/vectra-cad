@@ -72,10 +72,10 @@ await ev(() => { const a = window.__app; a.select(a.doc.entities, 'replace'); })
 await type('MIRROR', '0,-10', '0,10', 'N');
 check((await count('LINE')) === 2 && near((await last('LINE')).pts[0][0], -10), 'MIRROR keeps the source and adds a mirrored copy');
 await ev(() => { const a = window.__app; a.select([a.doc.entities[0]], 'replace'); });
-await type('ARRAY', 'R', '2', '3', '10', '40');
+await type('ARRAY', 'R', 'COU', '3', '2', 'S', '40', '10', ''); // ZWCAD ARRAYRECT: COUnt (columns, rows), Spacing (columns, rows), Enter = eXit
 check((await count('LINE')) === 2 + 5, 'ARRAY rectangular 2 x 3 adds 5 copies');
 await ev(() => { const a = window.__app; a.select([a.doc.entities[0]], 'replace'); });
-await type('ALIGN', '10,0', '0,100', '30,0', '0,120', 'N');
+await type('ALIGN', '10,0', '0,100', '30,0', '0,120', '', 'N'); // third source point: Enter = continue
 const al = await ev(() => { const e = window.__app.doc.entities[0]; return [e.point(10), e.point(11)].map((p) => p.slice(0, 2).map((v) => +v.toFixed(6))); });
 check(JSON.stringify(al) === '[[0,100],[0,120]]', `ALIGN moves and rotates onto the destination points (${JSON.stringify(al)})`);
 
@@ -120,8 +120,8 @@ await fresh();
 await type('SPLINE', '0,0', '20,20', '40,0', '60,20', '');
 const sp = await last('SPLINE');
 check(!!sp && sp.groups.filter(([c]) => c === 11).length === 4 && sp.groups.filter(([c]) => c === 10).length === 4, 'SPLINE through 4 points (4 control + 4 fit points)');
-await type('POINT', '0,40', '10,40', '20,40', '');
-check((await count('POINT')) === 3, 'POINT places several points until Enter');
+await type('POINT', 'M', '0,40', '10,40', '20,40', ''); // ZWCAD: POINT places one point; Multiple places several
+check((await count('POINT')) === 3, 'POINT Multiple places several points until Enter');
 await type('RECTANG', '0,-60', '80,-20', 'CIRCLE', '40,-40', '8');
 await type('HATCH', 'ANSI31', '1', '0', '10,-30', '');
 const ht = await last('HATCH');
@@ -130,7 +130,7 @@ await type('ZOOM', 'E', 'CENTERMARK');
 await click([48, -40]);
 await type('');
 check((await ev(() => window.__app.doc.entities.filter((e) => e.type === 'LINE' && e.str(6, '') === 'CENTER').length)) === 2, 'CENTERMARK adds two centre lines');
-await type('MLEADER', '80,-20', '100,0', '', 'Weld here');
+await type('MLEADER', '80,-20', '100,0', 'Weld here'); // ZWCAD default: 2 leader points (arrowhead, landing)
 check((await count('LEADER')) === 1 && (await ev(() => window.__app.doc.entities.some((e) => e.type === 'MTEXT' && e.str(1) === 'Weld here'))), 'MLEADER makes a leader and its text');
 await type('ZOOM', 'E');
 await shot('03_draw');
@@ -140,7 +140,7 @@ const before = await ev(() => window.__app.doc.entities.length);
 await ev(() => { const a = window.__app; a.select(a.doc.entities.filter((e) => e.type === 'POINT'), 'replace'); });
 await type('BLOCK', 'PTS', '0,40', 'C');
 check((await ev(() => !!window.__app.doc.block('PTS'))) && (await count('POINT')) === 0 && (await count('INSERT')) === 1, `BLOCK converts 3 points into block PTS (${before} -> ${await ev(() => window.__app.doc.entities.length)} entities)`);
-await type('INSERT', 'PTS', '0,60', '2', '0');
+await type('INSERT', 'PTS', '0,60', '2', '', '0'); // X scale 2, Y scale = X, rotation 0
 check((await count('INSERT')) === 2, 'INSERT places the block again');
 await type('QSELECT');
 await page.selectOption('[aria-label="Object type"]', 'INSERT');
@@ -174,7 +174,28 @@ await type('PAGESETUP');
 await page.waitForTimeout(300);
 check(await page.locator('canvas.ps-preview').isVisible(), 'PAGESETUP shows a preview of the page');
 await shot('05_pagesetup');
+// Window < : the corners snap to endpoints (picked a little off the rectangle's corners 80,-20 and 0,-60)
+await ev(() => { window.__app.snapOn = true; window.__app.setOption('snapModes', ['endpoint']); });
+await page.locator('.modal button', { hasText: 'Window' }).click();
+await page.waitForTimeout(100);
+const [wx1, wy1] = await at([80.4, -20.3]);
+await page.mouse.move(wx1 - 4, wy1);
+await page.mouse.move(wx1, wy1);
+await page.waitForTimeout(80);
+await page.mouse.click(wx1, wy1);
+await page.waitForTimeout(80);
+const c1 = await ev(() => window.__app.lastPoint);
+const [wx2, wy2] = await at([0.3, -60.4]);
+await page.mouse.move(wx2 + 4, wy2);
+await page.mouse.move(wx2, wy2);
+await page.waitForTimeout(80);
+await page.mouse.click(wx2, wy2);
+await page.waitForTimeout(200);
+const c2 = await ev(() => window.__app.lastPoint);
+check(JSON.stringify([c1, c2].map((p) => p.map((v) => +v.toFixed(6)))) === '[[80,-20],[0,-60]]', `print window corners snap to endpoints (${JSON.stringify([c1, c2])})`);
+check((await page.locator('[aria-label="What to print"]').inputValue()) === 'window', 'the dialog comes back set to Window');
 await page.locator('.modal button', { hasText: 'Cancel' }).click();
+await ev(() => window.__app.setOption('snapModes', ['endpoint', 'midpoint', 'center', 'quadrant', 'intersection', 'insertion', 'node']));
 
 console.log(errors.length ? `ERRORS: ${errors.join(' | ')}` : 'ERRORS: none');
 await browser.close();

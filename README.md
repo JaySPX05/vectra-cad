@@ -319,7 +319,10 @@ monochrome and lineweights, with a preview. `PLOT` (Ctrl+P) prints through the s
 
 **Editing** (all undoable, and saved back to the file's own DXF version):
 
-- AutoCAD-style command line (`HELP` lists them all): `LINE PLINE RECTANG CIRCLE ARC SPLINE POINT HATCH TEXT MLEADER CENTERMARK MOVE COPY ROTATE SCALE STRETCH MIRROR OFFSET ARRAY ALIGN TRIM EXTEND FILLET EXPLODE PEDIT ERASE BLOCK INSERT QSELECT UNDO REDO ZOOM PAN DIST ID LIST LAYER COLOR LINETYPE LTSCALE PROPERTIES REGEN VIEWRES CURSORSIZE OPTIONS PAGESETUP PLOT EXPORTPDF`.
+- ZWCAD-style command line (`HELP` lists them all): `LINE PLINE RECTANG CIRCLE ARC SPLINE POINT HATCH TEXT MTEXT MLEADER CENTERMARK MOVE COPY ROTATE SCALE STRETCH MIRROR OFFSET ARRAY ARRAYRECT ARRAYPOLAR ALIGN TRIM EXTEND FILLET EXPLODE PEDIT JOIN ERASE BLOCK INSERT QSELECT UNDO REDO REDRAW ZOOM PAN DIST ID LIST LAYER COLOR LINETYPE LTSCALE PROPERTIES REGEN VIEWRES CURSORSIZE OPTIONS PAGESETUP PLOT EXPORTPDF`.
+  The drawing and modify commands follow ZWCAD 2026 step by step: the same prompts in the same order, the same options
+  (type the capital letters: `CE` = CEnter, `S` = Second pt, `3P`), and every command answers to ZWCAD's shortcuts
+  (L, PL, REC, C, A, T, DT, M, CO, RO, SC, S, MI, O, AR, AL, TR, EX, F, X, PE, J, H, B, I, MLD, LE…). See CHANGELOG 0.5.0 for each command's options.
 - TRIM, EXTEND, FILLET, OFFSET, PEDIT and EXPLODE work on lines, arcs, circles and lightweight polylines (with arcs)
   in the world XY plane. FILLET joins two lines. MIRROR keeps text readable (MIRRTEXT 0).
 - `HATCH`: pick a point inside a closed polyline or circle (the smallest one around it; closed shapes inside it
@@ -328,7 +331,9 @@ monochrome and lineweights, with a preview. `PLOT` (Ctrl+P) prints through the s
 - `STRETCH` (S), like ZWCAD: drag one or more crossing windows (a dashed green box) or click objects to take them whole,
   press Enter, then a base point (or Displacement) and a second point while the objects follow the cursor. Endpoints, vertices and dimension definition
   points inside the window move; objects entirely inside move whole. Circles, text and blocks move when their centre or
-  insertion point is inside. A stretched arc keeps its other end and its included angle.
+  insertion point is inside. A stretched arc keeps its other end and its included angle. A dimension value inside the window
+  moves too and, on its own, takes the dimension line and arrows with it (as does dragging the value grip). The print
+  window (Page Setup → Window <) is picked with object snaps.
 - `LTSCALE` (LTS) sets the global linetype scale. `VIEWRES` (1–20000, default 1000 = 128 segments per circle) sets how
   smooth circles and arcs look. `CURSORSIZE` sets the crosshair length as a percentage of the drawing area (default 5,
   100 = full screen). Both are remembered and are also on View → Display.

@@ -17,7 +17,7 @@ import { exportPdf, openPageSetup, printDrawing } from './print';
 const DEG = Math.PI / 180;
 
 /** Entities these commands edit in 2D: in the WCS XY plane. */
-const EDITABLE = (r: DxfRecord) => ['LINE', 'ARC', 'CIRCLE', 'LWPOLYLINE'].includes(r.type) && planarXY(r);
+export const EDITABLE = (r: DxfRecord) => ['LINE', 'ARC', 'CIRCLE', 'LWPOLYLINE'].includes(r.type) && planarXY(r);
 
 /** Cutting edges / boundaries: the selection, or (Enter) every visible object. */
 async function pickEdges(app: App, what: string): Promise<{ recs: Set<DxfRecord>; edges: (except: DxfRecord) => Seg[] }> {
@@ -32,7 +32,7 @@ async function pickEdges(app: App, what: string): Promise<{ recs: Set<DxfRecord>
   };
 }
 
-const wxy = (app: App, p: P2): P2 => {
+export const wxy = (app: App, p: P2): P2 => {
   const w = app.ucs.toWcs(p);
   return [w[0], w[1]];
 };
@@ -44,7 +44,7 @@ const num = async (app: App, msg: string, def: number) => {
 };
 
 /** Closed boundaries (closed polylines and circles) as polyline vertex loops in WCS. */
-function closedLoops(app: App): { rec: DxfRecord; verts: PVert[]; poly: P2[] }[] {
+export function closedLoops(app: App): { rec: DxfRecord; verts: PVert[]; poly: P2[] }[] {
   const out: { rec: DxfRecord; verts: PVert[]; poly: P2[] }[] = [];
   for (const g of app.scene.items) {
     const r = g.rec;
@@ -61,7 +61,7 @@ function closedLoops(app: App): { rec: DxfRecord; verts: PVert[]; poly: P2[] }[]
   }
   return out;
 }
-const inPoly = (p: P2, poly: P2[]) => {
+export const inPoly = (p: P2, poly: P2[]) => {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     const [xi, yi] = poly[i], [xj, yj] = poly[j];
@@ -69,7 +69,7 @@ const inPoly = (p: P2, poly: P2[]) => {
   }
   return inside;
 };
-const polyArea = (poly: P2[]) => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+export const polyArea = (poly: P2[]) => Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
 
 export const MORE_COMMANDS: CommandDef[] = [
   {
@@ -440,7 +440,7 @@ export const MORE_COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'INSERT', aliases: ['I', '-INSERT', 'DDINSERT'], help: 'Insert a block: name, insertion point, scale, rotation',
+    name: 'INSERT', aliases: ['I', '-INSERT', 'DDINSERT', 'INSERTURL'], help: 'Insert a block: name, insertion point, scale, rotation',
     async run(app) {
       const names = app.doc.blocks.map((b) => b.begin.str(2)).filter((n) => n && !n.startsWith('*'));
       if (!names.length) return app.log('This drawing has no blocks. Make one with BLOCK.', 'warn');
@@ -481,7 +481,7 @@ export const MORE_COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'EXPORTPDF', aliases: ['PDF', 'PLOTPDF'], help: 'Convert the drawing to a PDF file with the page setup',
+    name: 'EXPORTPDF', aliases: ['PDF', 'PLOTPDF', 'EPDF'], help: 'Convert the drawing to a PDF file with the page setup',
     async run(app) {
       await exportPdf(app);
     },
@@ -494,7 +494,7 @@ const filletRadius = new WeakMap<App, number>();
 const lastHatch = new WeakMap<App, { pattern: string; scale: number; angle: number }>();
 const lastInsert = new WeakMap<App, string>();
 
-function segDistOf(s: Seg, p: P2): number {
+export function segDistOf(s: Seg, p: P2): number {
   if (s.k === 'arc') return Math.abs(Math.hypot(p[0] - s.c[0], p[1] - s.c[1]) - s.r);
   const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1];
   const l = Math.hypot(dx, dy) || 1;
@@ -514,11 +514,11 @@ function boxOf(app: App, recs: DxfRecord[]): [number, number, number, number] | 
   }
   return b[0] <= b[2] ? b : null;
 }
-const boxSize = (app: App, recs: DxfRecord[]): P2 => {
+export const boxSize = (app: App, recs: DxfRecord[]): P2 => {
   const b = boxOf(app, recs);
   return b ? [b[2] - b[0] || 1, b[3] - b[1] || 1] : [1, 1];
 };
-const boxCentre = (app: App, recs: DxfRecord[]): P2 | null => {
+export const boxCentre = (app: App, recs: DxfRecord[]): P2 | null => {
   const b = boxOf(app, recs);
   return b ? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] : null;
 };
@@ -533,4 +533,4 @@ function splinePreview(app: App, pts: P2[]): Prim3[] {
 }
 
 /** The DIMSCALE new dimensions would get, so leaders match them. */
-const dimScaleFactor = (app: App): number => dimScaleFor(app) ?? 1;
+export const dimScaleFactor = (app: App): number => dimScaleFor(app) ?? 1;

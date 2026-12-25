@@ -1,5 +1,5 @@
 import type { DxfRecord, Vec3 } from '../dxf/record';
-import { apply, isDefaultExtrusion, ocsToWcs, wcsToOcs } from '../geom/ocs';
+import { apply, applyDir, isDefaultExtrusion, norm, ocsToWcs, wcsToOcs } from '../geom/ocs';
 import { formatValue } from '../dxf/groups';
 import { vertices } from '../render/geometry';
 
@@ -14,6 +14,8 @@ export interface Grip {
   z: number;
   id: string;
   move?: boolean;
+  /** Dimension value grip: false moves the value alone (the dimension line stays). */
+  withLine?: boolean;
 }
 
 const DEG = Math.PI / 180;
@@ -137,6 +139,21 @@ function applyDimensionGrip(r: DxfRecord, g: Grip, x: number, y: number) {
   if (code !== 11) return;
   r.set(70, r.num(70, 0) | 128); // text placed by the user
   const type = r.num(70, 0) & 7;
+  if ((type === 0 || type === 1) && g.withLine !== false) {
+    // AutoCAD / ZWCAD (DIMTMOVE 0): moving the value moves the dimension line and arrows with it,
+    // i.e. point 10 shifts by the part of the move across the dimension line
+    const dir = type === 0
+      ? applyDir(ocsToWcs(n), [Math.cos(r.num(50, 0) * DEG), Math.sin(r.num(50, 0) * DEG), 0])
+      : (() => { const a = r.point(13), b = r.point(14); return [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as Vec3; })();
+    const nn = norm(n), u = norm(dir);
+    const perp = norm([nn[1] * u[2] - nn[2] * u[1], nn[2] * u[0] - nn[0] * u[2], nn[0] * u[1] - nn[1] * u[0]]);
+    const mv: Vec3 = [w[0] - g.x, w[1] - g.y, w[2] - g.z];
+    const k = mv[0] * perp[0] + mv[1] * perp[1] + mv[2] * perp[2];
+    if (Number.isFinite(k) && Math.abs(k) > 1e-12) {
+      const p10 = r.point(10);
+      r.setPoint(10, [p10[0] + perp[0] * k, p10[1] + perp[1] * k, p10[2] + perp[2] * k]);
+    }
+  }
   if (type === 3 || type === 4) {
     // radius/diameter: the leader follows the label around the curve
     const q = r.point(15), other = r.point(10);

@@ -175,3 +175,41 @@ describe('DIMUPDATE', () => {
     expect(dimStyleFor(doc, b).scale).toBe(3);
   });
 });
+
+import { gripsFor } from '../src/edit/grips';
+
+describe('moving a dimension value', () => {
+  const setup = () => {
+    const { doc, ed } = fresh();
+    const d = ed.addDimension({ kind: 'rotated', p1: [0, 0, 0], p2: [100, 0, 0], loc: [50, -15, 0], dir: [1, 0, 0] }, Ucs.WORLD, props);
+    const arrows = () => doc.block(d.str(2))!.entities.filter((e) => e.type === 'SOLID').map((e) => +e.point(10)[1].toFixed(6));
+    return { doc, ed, d, arrows };
+  };
+
+  it('dragging the value grip takes the dimension line and arrows along (DIMTMOVE 0)', () => {
+    const { ed, d, arrows } = setup();
+    const g = gripsFor(d).find((x) => x.id === 'd11')!;
+    ed.grip(d, g, g.x + 10, g.y - 20);
+    expect(d.point(10)[1]).toBeCloseTo(-35, 6); // line moved across by -20 ...
+    expect(d.point(10)[0]).toBeCloseTo(100, 6); // ... not along
+    expect(arrows().every((y) => Math.abs(y + 35) < 1e-6)).toBe(true);
+    expect(d.point(11)[0]).toBeCloseTo(60, 6); // the value is where it was dropped
+  });
+
+  it('STRETCH with only the value in the window moves value, line and arrows', () => {
+    const { ed, d, arrows } = setup();
+    const t = d.point(11);
+    const r = ed.stretch([d], (p) => Math.abs(p[0] - t[0]) < 5 && Math.abs(p[1] - t[1]) < 5, 0, -10);
+    expect(r.stretched).toBe(1);
+    expect(d.point(10)[1]).toBeCloseTo(-25, 6);
+    expect(arrows().every((y) => Math.abs(y + 25) < 1e-6)).toBe(true);
+    expect(d.num(42, 0)).toBeCloseTo(100, 9); // still measures the same points
+  });
+
+  it('a value moved with the line already moved does not shift it twice', () => {
+    const { ed, d } = setup();
+    // window over the whole dimension line (point 10 and the value) but not the extension line origins
+    ed.stretch([d], (p) => p[1] < -5, 0, -10);
+    expect(d.point(10)[1]).toBeCloseTo(-25, 6);
+  });
+});

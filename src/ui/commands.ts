@@ -23,6 +23,8 @@ import { stretchEntity } from '../edit/stretch';
 import { buildDimension } from '../dims/build';
 import { STANDARD_LINETYPES } from '../model/linetypes';
 import { MORE_COMMANDS } from './commands-modify';
+import { DRAW_COMMANDS } from './commands-draw';
+import { EDIT_COMMANDS } from './commands-edit';
 
 const DEG = Math.PI / 180;
 
@@ -327,7 +329,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'LIST', aliases: ['LI'], help: 'List selected objects',
+    name: 'LIST', aliases: ['LI', 'LS'], help: 'List selected objects',
     async run(app) {
       const sel = await app.getSelection();
       for (const r of sel.slice(0, 50)) {
@@ -337,13 +339,13 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'PROPERTIES', aliases: ['PR', 'PROPS', 'CH'], help: 'Show the Properties panel (Ctrl+1)',
+    name: 'PROPERTIES', aliases: ['PR', 'PROPS', 'CH', 'MO', 'DDCHPROP', 'DDMODIFY'], help: 'Show the Properties panel (Ctrl+1)',
     async run(app) {
       app.showPanel('properties');
     },
   },
   {
-    name: 'LAYER', aliases: ['LA', 'CLAYER'], help: 'Set the current layer (created if missing); shows the Layers panel',
+    name: 'LAYER', aliases: ['LA', 'CLAYER', 'DDLMODES'], help: 'Set the current layer (created if missing); shows the Layers panel',
     async run(app) {
       app.showPanel('layers');
       const name = await app.getText(`Enter layer name to make current <${app.currentLayer}>`, app.currentLayer);
@@ -361,7 +363,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'REGEN', aliases: ['RE'], help: 'Regenerate the drawing',
+    name: 'REGEN', aliases: ['RE', 'REA', 'REGENALL'], help: 'Regenerate the drawing',
     async run(app) {
       const t0 = performance.now();
       app.scene.rebuildAll();
@@ -382,7 +384,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'VIEW', aliases: ['-VIEW', 'V'], help: 'Preset views: Top, Bottom, Front, Back, Left, Right, SWiso, SEiso, NEiso, NWiso',
+    name: 'VIEW', aliases: ['-VIEW', 'V', 'DDVIEW'], help: 'Preset views: Top, Bottom, Front, Back, Left, Right, SWiso, SEiso, NEiso, NWiso',
     async run(app) {
       const keys = ['Top', 'Bottom', 'Front', 'BAck', 'Left', 'Right', 'SWiso', 'SEiso', 'NEiso', 'NWiso'];
       const v = await app.getText(`Enter a view [${keys.join('/')}]`);
@@ -406,7 +408,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'VSCURRENT', aliases: ['VS', 'SHADEMODE'], help: 'Visual style: 2dWireframe, Hidden, Shaded, shaded with Edges',
+    name: 'VSCURRENT', aliases: ['VS', 'SHADEMODE', 'SHA'], help: 'Visual style: 2dWireframe, Hidden, Shaded, shaded with Edges',
     async run(app) {
       const v = await app.getText('Enter an option [2dwireframe/Hidden/Shaded/shaded with Edges]', 'Shaded');
       const u = (v ?? '').trim().toUpperCase();
@@ -457,7 +459,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'DIMALIGNED', aliases: ['DAL'], help: 'Aligned dimension: parallel to the two points',
+    name: 'DIMALIGNED', aliases: ['DAL', 'DIMALI'], help: 'Aligned dimension: parallel to the two points',
     async run(app) {
       const pts = await extensionOrigins(app);
       if (!pts) return;
@@ -473,19 +475,19 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'DIMRADIUS', aliases: ['DRA'], help: 'Radius dimension of an arc or circle',
+    name: 'DIMRADIUS', aliases: ['DRA', 'DIMRAD'], help: 'Radius dimension of an arc or circle',
     async run(app) {
       await radialDim(app, 'radius');
     },
   },
   {
-    name: 'DIMDIAMETER', aliases: ['DDI'], help: 'Diameter dimension of an arc or circle',
+    name: 'DIMDIAMETER', aliases: ['DDI', 'DIMDIA'], help: 'Diameter dimension of an arc or circle',
     async run(app) {
       await radialDim(app, 'diameter');
     },
   },
   {
-    name: 'DIMANGULAR', aliases: ['DAN'], help: 'Angular dimension: select an arc, circle, two lines, or Enter to pick vertex + two points',
+    name: 'DIMANGULAR', aliases: ['DAN', 'DIMANG'], help: 'Angular dimension: select an arc, circle, two lines, or Enter to pick vertex + two points',
     async run(app) {
       const isLine = (r: DxfRecord) => r.type === 'LINE';
       const sel = await app.getEntity('Select arc, circle, line, or <specify vertex>', (r) => r.type === 'ARC' || r.type === 'CIRCLE' || isLine(r), true);
@@ -524,7 +526,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'DIMORDINATE', aliases: ['DOR'], help: 'Ordinate dimension: X or Y distance of a feature from the UCS origin',
+    name: 'DIMORDINATE', aliases: ['DOR', 'DIMORD'], help: 'Ordinate dimension: X or Y distance of a feature from the UCS origin',
     async run(app) {
       const f = await needPoint(app, 'Specify feature location');
       let forced: boolean | null = null;
@@ -584,7 +586,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'DIMEDIT', aliases: ['DED'], help: 'Change dimension label text (<> = measured value; empty = measured value only)',
+    name: 'DIMEDIT', aliases: ['DED', 'DIMED'], help: 'Change dimension label text (<> = measured value; empty = measured value only)',
     async run(app) {
       let dims = [...app.selection].filter((r) => r.type === 'DIMENSION');
       if (!dims.length) {
@@ -629,7 +631,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'DIMSTYLE', aliases: ['D', 'DST', 'DDIM'], help: 'Dimension Style Manager: create, modify, override, compare, rename, delete and set styles',
+    name: 'DIMSTYLE', aliases: ['D', 'DST', 'DDIM', 'DIMSTY'], help: 'Dimension Style Manager: create, modify, override, compare, rename, delete and set styles',
     async run(app) {
       openDimStyleManager(app);
     },
@@ -847,7 +849,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'COLOR', aliases: ['COL', 'COLOUR'], help: 'Colour for new objects: an ACI number 1–255, ByLayer or ByBlock',
+    name: 'COLOR', aliases: ['COL', 'COLOUR', 'DDCOLOR'], help: 'Colour for new objects: an ACI number 1–255, ByLayer or ByBlock',
     async run(app) {
       const v = ((await app.getText('Enter default object colour [ByLayer/ByBlock/1-255]', aciName(app.currentColor))) ?? '').trim();
       const n = /^bylayer$/i.test(v) ? 256 : /^byblock$/i.test(v) ? 0 : Number(v);
@@ -857,7 +859,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'LINETYPE', aliases: ['LT', 'CELTYPE'], help: 'Linetype for new objects (standard linetypes such as DASHED, HIDDEN, CENTER load automatically)',
+    name: 'LINETYPE', aliases: ['LT', 'CELTYPE', 'LTYPE', 'DDLTYPE'], help: 'Linetype for new objects (standard linetypes such as DASHED, HIDDEN, CENTER load automatically)',
     async run(app) {
       const v = ((await app.getText(`Enter linetype name [ByLayer/ByBlock/Continuous/${STANDARD_LINETYPES.map((d) => d.name).join('/')}]`, app.currentLinetype)) ?? '').trim();
       if (!v) return;
@@ -871,7 +873,7 @@ const COMMANDS: CommandDef[] = [
   {
     name: 'HELP', aliases: ['?'], help: 'List commands',
     async run(app) {
-      for (const c of [...COMMANDS, ...MORE_COMMANDS]) app.log(`${c.name.padEnd(10)} ${c.aliases.length ? '(' + c.aliases.join(', ') + ') ' : ''}— ${c.help}`);
+      for (const c of ALL_COMMANDS) app.log(`${c.name.padEnd(10)} ${c.aliases.length ? '(' + c.aliases.join(', ') + ') ' : ''}— ${c.help}`);
       app.log('Point input: click, x,y  @dx,dy  @dist<angle  or a distance along the cursor direction. F3 snap, F8 ortho, Esc cancel, Enter/Space/right-click repeat or finish.');
     },
   },
@@ -1155,8 +1157,28 @@ function report(app: App, skipped: string[]) {
   if (skipped.length) app.log(`Skipped (not transformable): ${[...new Set(skipped)].join(', ')}`, 'warn');
 }
 
+/**
+ * ZWCAD / AutoCAD option matching: the capital letters of an option are its short form
+ * ("CEnter" = CE, "Close" = C, "Second pt" = S); the full name, or any longer start of it, also works.
+ */
+export function matchKeyword(keywords: string[] | undefined, text: string): string | undefined {
+  if (!keywords?.length || !text) return undefined;
+  const t = text.trim().toUpperCase();
+  // "CEnter" -> CE, "2P" -> 2P; lower-case start ("eXit", "chord Length") -> the capitals inside (X, L)
+  const short = (k: string) => (/^[A-Z0-9]/.test(k) ? /^[A-Z0-9]+/.exec(k)![0] : /[A-Z0-9]+/.exec(k)?.[0]) ?? k[0].toUpperCase();
+  return keywords.find((k) => k.toUpperCase() === t)
+    ?? keywords.find((k) => short(k) === t)
+    ?? keywords.find((k) => t.length >= short(k).length && k.toUpperCase().replace(/\s+/g, '').startsWith(t));
+}
+
+/** Every command once; a later definition of the same name (the ZWCAD-style rewrites) replaces an earlier one. */
+const ALL_COMMANDS: CommandDef[] = (() => {
+  const byName = new Map<string, CommandDef>();
+  for (const c of [...COMMANDS, ...MORE_COMMANDS, ...DRAW_COMMANDS, ...EDIT_COMMANDS]) byName.set(c.name, c);
+  return [...byName.values()];
+})();
 const LOOKUP = new Map<string, CommandDef>();
-for (const c of [...COMMANDS, ...MORE_COMMANDS]) {
+for (const c of ALL_COMMANDS) {
   LOOKUP.set(c.name, c);
   for (const a of c.aliases) LOOKUP.set(a, c);
 }
@@ -1252,7 +1274,7 @@ export class CommandLine {
     }
     this.print(`${p.message}: ${raw}`, 'echo');
     if (p.kind === 'entity') {
-      const kw = text && p.keywords?.find((k) => k.toUpperCase().startsWith(text.toUpperCase()) || k[0].toUpperCase() === text.toUpperCase());
+      const kw = text && matchKeyword(p.keywords, text);
       if (kw) this.app.answer(kw);
       else if (!text && p.allowEmpty) this.app.answer(null);
       else this.print('Pick an object in the drawing.', 'warn');
@@ -1273,8 +1295,8 @@ export class CommandLine {
       if (p.allowEmpty || p.keywords?.length) this.app.answer(null);
       return;
     }
-    const kw = p.keywords?.find((k) => k.toUpperCase().startsWith(text.toUpperCase()) || k[0].toUpperCase() === text.toUpperCase());
-    if (kw && !/^[-+\d.@]/.test(text)) {
+    const kw = matchKeyword(p.keywords, text);
+    if (kw && (!/^[-+\d.@]/.test(text) || kw.toUpperCase() === text.toUpperCase())) { // "3P" is an option, "3,4" a point
       this.app.answer(kw);
       return;
     }
@@ -1344,4 +1366,4 @@ export class CommandLine {
   }
 }
 
-export const COMMAND_NAMES = [...COMMANDS, ...MORE_COMMANDS].map((c) => c.name);
+export const COMMAND_NAMES = ALL_COMMANDS.map((c) => c.name);

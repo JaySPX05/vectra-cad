@@ -4,7 +4,42 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
-## 0.4.2 — undo in large drawings, DIMUPDATE
+## 0.5.0 — commands work like ZWCAD (phase 1: draw and modify)
+
+Drawing and editing commands now follow ZWCAD 2026 step by step: the same prompts in the same order, the same options, and
+the same short forms (the capital letters of an option: `CE` = CEnter, `S` = Second pt, `L` = chord Length, `3P`, `COU`…).
+Every command answers to ZWCAD's official shortcuts.
+
+**Draw**
+- `LINE` (L): `[Angle/Length/Close/Undo]`; Enter at the first point continues from the last point.
+- `PLINE` (PL): `[Arc/Close/Halfwidth/Length/Undo/Width]`; arc segments with `[Angle/CEnter/Close/Direction/Halfwidth/Line/Radius/Second pt/Undo/Width]`; widths are kept.
+- `RECTANG` (REC): `[Chamfer/Elevation/Fillet/Thickness/Width/Square]`, then `[Area/Dimensions/Rotation]`; the settings are remembered for the next rectangle, as in ZWCAD.
+- `CIRCLE` (C): centre with radius / `Diameter` (Enter = last radius), or `[3P/2P/Ttr]` (tangent to two lines, arcs or circles).
+- `ARC` (A): three points, or Start / `Center` / `End` with `Angle`, `chord Length`, `Direction` or `Radius`.
+- `POINT` (PO) places one point, `[Multiple]` several (as ZWCAD). `SPLINE` (SPL): `[Close/Undo]`.
+- `TEXT` (DT): `[Justify/Style]` with all 14 justifications, height, rotation, then one line per Enter.
+- New `MTEXT` (T, MT): two corners with `[Height/Justify/Line spacing/Rotation/Style/Width/Columns]`, then the text lines.
+- `HATCH` (H, BH): pick several internal points or `[Properties/Select objects]`; Enter makes one hatch of all of them.
+
+**Modify**
+- `MOVE` / `COPY`: base point or `[Displacement]`; COPY `[mOde]` (Single / Multiple) and `[Array]` with `[Fit]`, `[Exit/Undo]`.
+- `ROTATE` / `SCALE`: `[Copy/Reference]` (Reference with `[Points]`).
+- `OFFSET` (O): `[Through/Erase/Layer]`, objects `[Exit/Undo]`, side `[Exit/Multiple/Undo]`.
+- `ARRAY` (AR): `[Rectangular/PAth/POlar]`; `ARRAYRECT` `[COUnt/Spacing/COLumns/Rows/eXit]` and `ARRAYPOLAR` `[Items/Angle between/Fill angle/ROWs/ROTate items/eXit]`, with a live preview.
+- `ALIGN` (AL): up to three pairs of points, then scale Yes/No.
+- `TRIM` (TR) / `EXTEND` (EX): edges or Enter for all, then `[Fence/Crossing/Project/Edge/eRase/Undo]`; Edge = Extend uses edges as if lengthened.
+- `FILLET` (F): `[Undo/Polyline/Radius/Trim/Multiple]`; Polyline rounds every corner; No trim keeps the lines.
+- `PEDIT` (PE): `[Multiple]`, `[Close/Open/Join/Width/Decurve/Ltype gen/Reverse/Undo]`.
+- New `JOIN` (J): collinear lines into one line, arcs of one circle into one arc, anything meeting end to end into a polyline.
+- `MLEADER` (MLD, QLEADER LE, LEADER LEAD): `[leader Landing first/Content first/Options]`, Maxpoints.
+- `BLOCK` (B): name or `[?]`, base point, objects, `[Retain/Convert to block/Delete]`. `INSERT` (I): `[Basepoint/Scale/X/Y/Z/Rotate]`, X / Y scale, rotation.
+- New `REDRAW` (R, RA).
+
+**Not yet like ZWCAD** (later phases or not planned): associative and path arrays, RECTANG Oblique / Concentric, CIRCLE Concentric,
+SPLINE tangents / tolerance / CV method, PEDIT Edit vertex / Fit / Spline, FILLET of arcs, TRIM / EXTEND shift-select, MLEADER leader types,
+HATCH dialog options other than pattern / scale / angle. Dimensions (phase 2) and view / layer / print commands (phase 3) are next.
+
+### Also in this release — undo in large drawings, DIMUPDATE, dimension values
 
 - **Fixed:** Undo / Redo (and erasing) in drawings with very many objects failed with "Maximum call stack size exceeded".
 - Edits that add or remove no objects no longer re-scan the whole drawing (0.45 s → 0.05 s on a 256,000-object drawing).
@@ -15,6 +50,10 @@ see "Releasing" in the README.
 - `DIMUPDATE` (DIMUPD; Annotate → Update; "Update all dimensions" in the Style Manager): dimensions take the current style and settings. Selected dimensions, or Enter / `ALL` for every dimension. Undoable. `DIMUPDATEALL` (DUA) updates every dimension at once without asking.
 - DIMTXT, DIMSCALE and DIMDYN with nothing selected ask "Update all N dimension(s)… <Yes>".
 - `ALL` at any "Select objects" prompt selects every object.
+- Moving a dimension value now takes the dimension line and arrows with it, as in ZWCAD / AutoCAD (DIMTMOVE 0): dragging the value grip of a linear or aligned dimension, or STRETCH with the value inside the window. Before, only the value moved.
+
+**Printing**
+- Picking the print window (Page Setup → Window <) snaps to endpoints and the other object snaps, as in ZWCAD.
 
 ## 0.4.1 — large drawings
 
