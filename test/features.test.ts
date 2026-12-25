@@ -153,3 +153,25 @@ describe('dimension labels', () => {
     expect(writeDxf(doc)).toBe(writeDxf(parseDxf(bytes)));
   });
 });
+
+import { dimStyleFor } from '../src/dims/style';
+
+describe('DIMUPDATE', () => {
+  it('gives every dimension the current style settings, replacing its own overrides', () => {
+    const { doc, ed } = fresh();
+    const a = ed.addDimension({ kind: 'rotated', p1: [0, 0, 0], p2: [100, 0, 0], loc: [50, -20, 0], dir: [1, 0, 0], textHeight: 7 }, Ucs.WORLD, props);
+    const b = ed.addDimension({ kind: 'aligned', p1: [0, 0, 0], p2: [0, 80, 0], loc: [-20, 40, 0], scale: 3 }, Ucs.WORLD, props);
+    ed.setDimensionText(b, 'HOLE <>');
+    expect(ed.updateDimensions([a, b, newLine(doc, [0, 0], [1, 1], props)], 'Standard', { textHeight: 5, overrides: { DIMDEC: 1 } })).toBe(2);
+    for (const d of [a, b]) {
+      const st = dimStyleFor(doc, d);
+      expect(st.txt).toBeCloseTo(5, 9);
+      expect(st.dec).toBe(1);
+      expect(st.scale).toBe(1); // b's own DIMSCALE 3 is gone
+    }
+    expect(b.get(1)).toBe('HOLE <>'); // text override kept
+    ed.undo();
+    expect(dimStyleFor(doc, a).txt).toBeCloseTo(7, 9);
+    expect(dimStyleFor(doc, b).scale).toBe(3);
+  });
+});

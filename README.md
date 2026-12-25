@@ -165,6 +165,8 @@ DIMPOST, and whether text sits above the line or centred in it (`src/dims/`).
 | `DIMEDIT` (DED) | Change the label text of selected (or picked) dimensions; `<>` = measured value. |
 | `DIMDYN` | Dynamic label height: labels follow the measured value (ratio, limits, rounding). |
 | `DIMSTYLE` (D, DDIM) | The **Dimension Style Manager** (see below). `-DIMSTYLE` lists styles and sets the current one at the command line. |
+| `DIMUPDATE` (DIMUPD, Annotate → Update) | Gives dimensions the current style, its overrides and the current text height / DIMSCALE, as new dimensions would get them. Works on the selected dimensions; Enter or `ALL` updates every dimension. Their own text and placed labels are kept. |
+| `DIMUPDATEALL` (DUA) | Updates every dimension in the drawing at once, without asking. |
 
 All of these, plus `DIST` and `ID`, are on the **Annotate** ribbon tab, in the Dimensions, Labels, Size & style and Measure groups.
 
@@ -187,6 +189,9 @@ selected ones. The Properties panel shows each dimension's text height and lets 
 - **Several dimensions:** select them all; Properties then shows one shared **Text height** field.
 - **New dimensions:** `DIMTXT` (Annotate → Height…) sets the height used from then on, and also applies it to
   any selected dimensions. `DIMTXT Auto` returns to automatic sizing.
+- **Kept and applied to all:** dimension settings (DIMTXT, DIMSCALE, dynamic height, style overrides) are remembered
+  on this computer for every drawing, also after a restart. Set with nothing selected, DIMTXT / DIMSCALE / DIMDYN ask
+  whether to update every dimension in the drawing; `DIMUPDATE` (or "Update all dimensions" in the Style Manager) does it any time.
 
 Text height only resizes the label: it is stored as a DIMTXT override, divided by DIMSCALE so the height is exact.
 To resize the label *and* the arrows/gaps together, use `DIMSCALE` or the **Dim scale** field instead.

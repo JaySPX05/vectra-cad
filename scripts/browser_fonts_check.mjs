@@ -44,7 +44,7 @@ const [x, y] = await page.evaluate(() => window.__app.toScreen([226, 160, 0]));
 await page.mouse.move(cv.x + x - 2, cv.y + y);
 await page.mouse.click(cv.x + x, cv.y + y);
 await type('-15,75');
-await type('DIMSCALE', ''); // report the auto value
+await type('DIMSCALE', '', 'N'); // report the auto value (existing dimensions unchanged)
 console.log('auto scale ->', await log(1));
 const sizes = await page.evaluate(() => {
   const app = window.__app;

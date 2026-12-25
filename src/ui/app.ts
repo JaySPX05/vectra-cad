@@ -77,7 +77,7 @@ const UNITS: Record<number, string> = { 0: 'unitless', 1: 'in', 2: 'ft', 3: 'mi'
 /** App fields that belong to one open drawing; each drawing tab keeps its own copy. */
 const TAB_FIELDS = [
   'doc', 'scene', 'editor', 'view', 'fileName', 'filePath', 'dirtyFile', 'selection', 'inspected', 'currentLayer',
-  'currentColor', 'currentLinetype', 'ucs', 'ucsHistory', 'viewDirection', 'visualStyle', 'dimOverrides', 'autoFit', 'lastPoint',
+  'currentColor', 'currentLinetype', 'ucs', 'ucsHistory', 'viewDirection', 'visualStyle', 'autoFit', 'lastPoint',
 ] as const;
 type TabState = Record<(typeof TAB_FIELDS)[number], unknown>;
 
@@ -116,6 +116,26 @@ function loadOptions(): AppOptions {
 export type CloseChoice = 'save' | 'discard' | 'cancel';
 
 /** Read a number preference; falls back when storage is blocked or the value is bad. */
+interface DimSettings {
+  scale: number | 'auto';
+  textHeight: number | 'auto' | { dynamic: DynText };
+  overrides: Record<string, VarValue>;
+}
+const DIM_KEY = 'vectra.dimSettings';
+function loadDimSettings(): DimSettings {
+  const d: DimSettings = { scale: 'auto', textHeight: 'auto', overrides: {} };
+  try {
+    const s = JSON.parse(localStorage.getItem(DIM_KEY) ?? '{}');
+    if (s.scale === 'auto' || s.scale > 0) d.scale = s.scale;
+    if (s.textHeight === 'auto' || s.textHeight > 0 || (s.textHeight && typeof s.textHeight.dynamic === 'object')) d.textHeight = s.textHeight;
+    if (s.overrides && typeof s.overrides === 'object') d.overrides = s.overrides;
+  } catch { /* defaults */ }
+  return d;
+}
+function saveDimSettings(d: DimSettings): void {
+  try { localStorage.setItem(DIM_KEY, JSON.stringify(d)); } catch { /* not remembered */ }
+}
+
 function prefNum(key: string, def: number, min: number, max: number): number {
   try {
     const v = Number(localStorage.getItem(key));
@@ -178,12 +198,20 @@ export class App {
   /** Current user coordinate system (mirrors the drawing's $UCSORG/$UCSXDIR/$UCSYDIR). */
   ucs: Ucs = Ucs.WORLD;
   private ucsHistory: Ucs[] = [];
+  /**
+   * Dimension settings for new dimensions (and DIMUPDATE). They are kept for every drawing and
+   * remembered on this computer, so values once set stay set.
+   */
+  private dims: DimSettings = loadDimSettings();
   /** DIMSCALE for new dimensions: a number, or 'auto' (sized from the drawing's extent). */
-  dimScale: number | 'auto' = 'auto';
+  get dimScale(): number | 'auto' { return this.dims.scale; }
+  set dimScale(v: number | 'auto') { this.dims.scale = v; saveDimSettings(this.dims); }
   /** DIMTXT: label height for new dimensions in drawing units, or 'auto' (follow DIMSCALE sizing). */
-  dimTextHeight: number | 'auto' | { dynamic: DynText } = 'auto';
+  get dimTextHeight(): number | 'auto' | { dynamic: DynText } { return this.dims.textHeight; }
+  set dimTextHeight(v: number | 'auto' | { dynamic: DynText }) { this.dims.textHeight = v; saveDimSettings(this.dims); }
   /** Dimension Style Manager "Override": variable values new dimensions get as DSTYLE overrides. */
-  dimOverrides: Record<string, VarValue> = {};
+  get dimOverrides(): Record<string, VarValue> { return this.dims.overrides; }
+  set dimOverrides(v: Record<string, VarValue>) { this.dims.overrides = v; saveDimSettings(this.dims); }
   /** UCSICON: shown, and placed at the origin when it is on screen. */
   ucsIconOn = true;
   ucsIconAtOrigin = true;
@@ -287,7 +315,6 @@ export class App {
       this.redraw();
     };
     this.selection.clear();
-    this.dimOverrides = {};
     this.inspected = null;
     this.hover = null;
     const clayer = doc.headerValue('$CLAYER');

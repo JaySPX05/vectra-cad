@@ -7,7 +7,7 @@ import { ensureLayer, type NewProps } from '../edit/create';
 import { apply, applyDir, isDefaultExtrusion, wcsToOcs } from '../geom/ocs';
 import { buildDimension, DIM_TYPE } from './build';
 import { type DynText, dynamicHeight, readDynamic, writeDynamic, XDATA_APP } from './dynamic';
-import { DIMVAR, dimStyleFor, readDimOverrides as readOverrides, type DimStyle, type VarValue, withValues, writeDimOverrides } from './style';
+import { DIMVAR, dimStyle, dimStyleFor, readDimOverrides as readOverrides, type DimStyle, type VarValue, withValues, writeDimOverrides } from './style';
 import { VAR_BY_NAME } from './vars';
 import { nameHandle } from './arrow-blocks';
 
@@ -205,21 +205,45 @@ function dimensionRecord(doc: DxfDocument, spec: DimSpec, ucs: Ucs, props: NewPr
   if (Math.abs(hd) > 1e-9) gs.push(group(51, hd));
   gs.push(...sub);
   const rec = new DxfRecord('DIMENSION', gs);
+  const ov = settingsOverrides(doc, spec, st);
+  if (ov.size) writeDimOverrides(rec, ov);
+  if (spec.dynamic) writeDynamic(rec, spec.dynamic);
+  return rec;
+}
+
+export type DimSettingsSpec = Pick<DimSpec, 'scale' | 'textHeight' | 'dynamic' | 'overrides'>;
+
+/** DSTYLE override values (by group code) for settings: style overrides, DIMSCALE, label height. */
+function settingsOverrides(doc: DxfDocument, spec: DimSettingsSpec, st: DimStyle, tx?: Tx): Map<number, VarValue> {
   const ov = new Map<number, VarValue>();
   for (const [k, v] of Object.entries(spec.overrides ?? {})) {
     const dv = VAR_BY_NAME.get(k);
     if (!dv) continue;
     if (dv.kind === 'style' || dv.kind === 'ltype' || dv.kind === 'arrow') {
-      const h = nameHandle(doc, dv, v);
+      const h = nameHandle(doc, dv, v, tx);
       if (h) ov.set(dv.code, h);
     } else ov.set(dv.code, v);
   }
   if (spec.scale) ov.set(DIMVAR.DIMSCALE, spec.scale);
   // DIMTXT is multiplied by DIMSCALE, so store height / scale to get exactly `textHeight`
   if (spec.textHeight) ov.set(DIMVAR.DIMTXT, spec.textHeight / (spec.scale ?? st.scale));
-  if (ov.size) writeDimOverrides(rec, ov);
-  if (spec.dynamic) writeDynamic(rec, spec.dynamic);
-  return rec;
+  return ov;
+}
+
+/**
+ * DIMUPDATE: give an existing dimension the current style and settings, exactly as a new one would
+ * get them (its old overrides are replaced). Its definition points, text override and a label the
+ * user placed stay as they are.
+ */
+export function applyDimSettings(doc: DxfDocument, rec: DxfRecord, styleName: string, spec: DimSettingsSpec, tx: Tx): void {
+  tx.touch(rec);
+  rec.set(3, styleName);
+  const ov = settingsOverrides(doc, spec, dimStyle(doc, styleName), tx);
+  if (ov.size || spec.dynamic) ensureAppId(doc, 'ACAD', tx);
+  if (spec.dynamic) ensureAppId(doc, XDATA_APP, tx);
+  writeDimOverrides(rec, ov);
+  writeDynamic(rec, spec.dynamic ?? null);
+  regenDimension(doc, rec, tx);
 }
 
 /**

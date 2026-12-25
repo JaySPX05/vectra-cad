@@ -59,13 +59,13 @@ console.log('after multi 6:', JSON.stringify(await heights()));
 await page.keyboard.press('Escape');
 await page.locator('canvas.viewport').click({ position: { x: 5, y: 5 } });
 await page.keyboard.press('Escape');
-await type('DIMTXT', '4');
+await type('DIMTXT', '4', 'N'); // keep existing dimensions as they are
 await type('DIMORDINATE', '100,60', '100,95');
 console.log('after DIMTXT 4 + new ordinate:', JSON.stringify(await heights()));
 await page.evaluate(() => window.__app.zoomExtents());
 await page.waitForTimeout(150);
 await shot('20_dimtxt_new');
-await type('DIMTXT', 'Auto');
+await type('DIMTXT', 'Auto', 'N');
 console.log('DIMTXT auto ->', (await page.locator('.cmd-log').innerText()).split('\n').slice(-1)[0]);
 console.log('ERRORS:', errors.length ? errors.join('\n') : 'none');
 await browser.close();

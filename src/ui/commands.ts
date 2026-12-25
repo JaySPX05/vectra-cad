@@ -578,7 +578,7 @@ const COMMANDS: CommandDef[] = [
         const value = next === 'auto' ? dimScaleFor(app) ?? null : next;
         app.editor.setDimOverride(dims, DIMVAR.DIMSCALE, value);
         app.log(`${dims.length} dimension(s) rescaled.`);
-      }
+      } else await offerUpdateAll(app);
       const s = dimScaleFor(app);
       app.log(`DIMSCALE ${next === 'auto' ? `Auto (now ${s ? fmt(s) : 'style default'})` : fmt(next)}; label height ${fmt(dimStyle(app.doc).txt / dimStyle(app.doc).scale * (s ?? dimStyle(app.doc).scale))}.`);
     },
@@ -610,13 +610,16 @@ const COMMANDS: CommandDef[] = [
       if (/^a/i.test(v)) {
         app.dimTextHeight = 'auto';
         if (dims.length) app.editor.setDimTextHeight(dims, null);
-        return app.log(`Dimension text height: Auto${dims.length ? ` (${dims.length} dimension(s) back to their style)` : ''}.`);
+        app.log(`Dimension text height: Auto${dims.length ? ` (${dims.length} dimension(s) back to their style)` : ''}.`);
+        if (!dims.length) await offerUpdateAll(app);
+        return;
       }
       const h = Number(v);
       if (!(h > 0)) return app.log('Text height must be a positive number or Auto.', 'warn');
       app.dimTextHeight = h;
       if (dims.length) app.editor.setDimTextHeight(dims, h);
       app.log(`Dimension text height ${fmt(h)}${dims.length ? ` applied to ${dims.length} dimension(s) and` : ''} used for new dimensions.`);
+      if (!dims.length) await offerUpdateAll(app);
     },
   },
   {
@@ -629,6 +632,26 @@ const COMMANDS: CommandDef[] = [
     name: 'DIMSTYLE', aliases: ['D', 'DST', 'DDIM'], help: 'Dimension Style Manager: create, modify, override, compare, rename, delete and set styles',
     async run(app) {
       openDimStyleManager(app);
+    },
+  },
+  {
+    name: 'DIMUPDATE', aliases: ['DIMUPD', 'DUP'], help: 'Give dimensions the current dimension style and settings (text height, DIMSCALE, overrides); Enter or ALL updates every dimension',
+    async run(app) {
+      let picked = [...app.selection];
+      if (!picked.length) picked = await app.getSelection('Select dimensions to update, or Enter / ALL for all dimensions');
+      const all = !picked.length;
+      const dims = (all ? app.doc.entities : picked).filter((r) => r.type === 'DIMENSION' && r.num(67, 0) !== 1);
+      if (!dims.length) return app.log('No dimensions to update.', 'warn');
+      updateDims(app, dims, all ? 'all ' : '');
+      app.clearSelection();
+    },
+  },
+  {
+    name: 'DIMUPDATEALL', aliases: ['DUA'], help: 'Update every dimension in the drawing to the current style and settings (no selection needed)',
+    async run(app) {
+      const dims = app.doc.entities.filter((r) => r.type === 'DIMENSION' && r.num(67, 0) !== 1);
+      if (!dims.length) return app.log('No dimensions to update.', 'warn');
+      updateDims(app, dims, 'all ');
     },
   },
   {
@@ -1026,6 +1049,25 @@ async function dynamicTextHeight(app: App) {
   app.dimTextHeight = { dynamic: d };
   if (dims.length) app.editor.setDimDynamic(dims, d);
   app.log(`Dynamic label height: ${fmt(d.ratio * 100)}% of the measured size, ${fmt(d.min)}–${fmt(d.max)}${d.round ? ', rounded' : ''}${dims.length ? `; applied to ${dims.length} dimension(s)` : ''}.`);
+  if (!dims.length) await offerUpdateAll(app);
+}
+
+/** Model-space dimensions of the drawing. */
+const allDims = (app: App) => app.doc.entities.filter((r) => r.type === 'DIMENSION' && r.num(67, 0) !== 1);
+
+/** DIMUPDATE: dimensions take the current style and every current setting, as new ones would. */
+export function updateDims(app: App, dims: DxfRecord[], what = ''): number {
+  const n = app.editor.updateDimensions(dims, dimStyle(app.doc).name, dimSizing(app));
+  app.log(`${n} ${what}dimension(s) updated to style "${dimStyle(app.doc).name}"${Object.keys(app.dimOverrides).length ? ' with its overrides' : ''}.`);
+  return n;
+}
+
+/** After a setting changed with nothing selected: offer to apply it to every dimension. */
+async function offerUpdateAll(app: App) {
+  const dims = allDims(app);
+  if (!dims.length) return;
+  const a = ((await app.getText(`Update all ${dims.length} dimension(s) in the drawing to these settings? [Yes/No] <Yes>`, 'Yes')) ?? '').trim();
+  if (!/^n/i.test(a)) updateDims(app, dims, 'all ');
 }
 
 function dimPreview(app: App, spec: DimSpec): Prim3[] {
@@ -1217,7 +1259,9 @@ export class CommandLine {
       return;
     }
     if (p.kind === 'select') {
-      this.app.answer([...this.app.selection]);
+      // ALL: every object in the drawing (as AutoCAD's selection keyword)
+      if (/^all$/i.test(text)) this.app.answer(this.app.scene.items.filter((g) => g.prims.length).map((g) => g.rec));
+      else this.app.answer([...this.app.selection]);
       return;
     }
     if (p.kind === 'text') {

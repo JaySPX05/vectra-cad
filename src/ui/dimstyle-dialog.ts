@@ -14,6 +14,7 @@ import type { Tx } from '../edit/history';
 import type { App } from './app';
 import { clear, h } from './dom';
 import { pickAci } from './panels';
+import { updateDims } from './commands';
 
 /**
  * AutoCAD's Dimension Style Manager (DIMSTYLE): the style list with a preview, Set Current,
@@ -605,7 +606,7 @@ export function openDimStyleManager(app: App, select?: string): void {
     }
     app.dimOverrides = diff;
     selected = Object.keys(diff).length ? OVERRIDE_ITEM : cur;
-    app.log(Object.keys(diff).length ? `Style overrides set (${Object.keys(diff).length} value(s)); new dimensions use them.` : 'No style overrides.');
+    app.log(Object.keys(diff).length ? `Style overrides set (${Object.keys(diff).length} value(s)); new dimensions use them. "Update all dimensions" (DIMUPDATE) applies them to existing ones.` : 'No style overrides.');
     refresh();
   };
 
@@ -680,6 +681,12 @@ export function openDimStyleManager(app: App, select?: string): void {
     del: btn('Delete', doDelete),
     saveOv: btn('Save overrides to style', doSaveOverrides),
     clearOv: btn('Clear overrides', () => { app.dimOverrides = {}; app.log('Style overrides cleared.'); refresh(); }),
+    updateAll: btn('Update all dimensions', () => {
+      const dims = app.doc.entities.filter((r) => r.type === 'DIMENSION' && r.num(67, 0) !== 1);
+      if (!dims.length) return app.log('No dimensions to update.', 'warn');
+      updateDims(app, dims, 'all ');
+      refresh();
+    }, { title: 'DIMUPDATE: every dimension takes the current style, its overrides and the current text height / DIMSCALE' }),
   };
 
   const body = h('div.modal-body.ds-manager',

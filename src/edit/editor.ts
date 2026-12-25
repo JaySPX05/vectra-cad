@@ -7,11 +7,11 @@ import type { DxfDocument } from '../model/database';
 import type { Scene } from '../render/scene';
 import { cloneEntity, ensureLayer } from './create';
 import { applyGrip, type Grip } from './grips';
-import { History, type Tx } from './history';
+import { History, replaceContents, type Tx } from './history';
 import { affectedRecords, canTransform, type Similarity, similarityInUcs, transformEntity, TransformError } from './transform';
 import { Ucs } from '../model/ucs';
 import type { NewProps } from './create';
-import { type DimSpec, newDimension, regenDimension, setDimDynamic, setDimOverride } from '../dims/create';
+import { applyDimSettings, type DimSettingsSpec, type DimSpec, newDimension, regenDimension, setDimDynamic, setDimOverride } from '../dims/create';
 import { type DynText, readDynamic, writeDynamic } from '../dims/dynamic';
 import { DIMVAR, dimStyleFor } from '../dims/style';
 
@@ -168,7 +168,7 @@ export class Editor {
     this.run('Erase', (tx) => {
       const ents = tx.touchArray(this.doc.entities);
       const keep = ents.filter((e) => !kill.has(e));
-      ents.splice(0, ents.length, ...keep);
+      replaceContents(ents, keep);
     });
   }
 
@@ -284,6 +284,20 @@ export class Editor {
         for (const [code, value] of values) setDimOverride(this.doc, r, code, value, tx);
         dirty.add(r);
       }
+    });
+  }
+
+  /** DIMUPDATE: dimensions take the current style and settings (one undo step). Returns how many. */
+  updateDimensions(recs: DxfRecord[], styleName: string, spec: DimSettingsSpec): number {
+    return this.run('Dimension update', (tx, dirty) => {
+      let n = 0;
+      for (const r of recs) {
+        if (!isDimension(r)) continue;
+        applyDimSettings(this.doc, r, styleName, spec, tx);
+        dirty.add(r);
+        n++;
+      }
+      return n;
     });
   }
 

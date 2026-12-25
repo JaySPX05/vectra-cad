@@ -172,13 +172,21 @@ export class Scene {
 
   /** Re-sync with the entity list after structural edits (keeps draw order = file order). */
   sync(): void {
-    this.rev++;
     const recs = this.modelEntities();
+    // most edits change no entity list: one quick pass instead of rebuilding the bookkeeping
+    if (recs.length === this.items.length && recs.every((r, i) => this.items[i].rec === r)) return;
+    this.rev++;
+    this.order = null;
+    this.worldBox = undefined;
     const set = new Set(recs);
-    for (const r of [...this.byRec.keys()]) if (!set.has(r)) this.remove(r);
+    // not remove(): its indexOf + splice per record is quadratic when thousands are erased
+    for (const [r, g] of this.byRec) {
+      if (set.has(r)) continue;
+      this.unindex(g);
+      this.byRec.delete(r);
+    }
     for (const r of recs) if (!this.byRec.has(r)) this.rebuild(r);
     this.items = recs.map((r) => this.byRec.get(r)!).filter(Boolean);
-    this.order = null;
   }
 
   /** Primitives for records that are not (or not yet) in the drawing, e.g. command previews. */

@@ -1,6 +1,15 @@
 import type { DxfRecord, RecordSnapshot } from '../dxf/record';
 
 /**
+ * Replace an array's contents in place. Not `a.splice(0, a.length, ...s)`: spreading a big array
+ * (a drawing's entity list) into call arguments overflows the stack.
+ */
+export function replaceContents<T>(a: T[], s: readonly T[]): void {
+  a.length = s.length;
+  for (let i = 0; i < s.length; i++) a[i] = s[i];
+}
+
+/**
  * A transaction records the "before" state of every record and array it touches;
  * commit captures the "after" state. Undo/redo swap between the two.
  */
@@ -37,11 +46,11 @@ export class Tx {
 
   undo(): void {
     for (const [r, s] of this.recs) r.restore(s);
-    for (const [a, s] of this.arrays) a.splice(0, a.length, ...s);
+    for (const [a, s] of this.arrays) replaceContents(a, s);
   }
   redo(): void {
     for (const [r, s] of this.afterRecs) r.restore(s);
-    for (const [a, s] of this.afterArrays) a.splice(0, a.length, ...s);
+    for (const [a, s] of this.afterArrays) replaceContents(a, s);
   }
 }
 

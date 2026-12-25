@@ -4,6 +4,18 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## 0.4.2 — undo in large drawings, DIMUPDATE
+
+- **Fixed:** Undo / Redo (and erasing) in drawings with very many objects failed with "Maximum call stack size exceeded".
+- Edits that add or remove no objects no longer re-scan the whole drawing (0.45 s → 0.05 s on a 256,000-object drawing).
+- Erasing thousands of objects at once is no longer slowed down quadratically.
+
+**Dimensions**
+- Dimension settings (DIMTXT, DIMSCALE, dynamic height, Style Manager overrides) are kept: the same for every drawing and remembered after a restart. Before, overrides were lost when another drawing was opened and everything reset when the app closed.
+- `DIMUPDATE` (DIMUPD; Annotate → Update; "Update all dimensions" in the Style Manager): dimensions take the current style and settings. Selected dimensions, or Enter / `ALL` for every dimension. Undoable. `DIMUPDATEALL` (DUA) updates every dimension at once without asking.
+- DIMTXT, DIMSCALE and DIMDYN with nothing selected ask "Update all N dimension(s)… <Yes>".
+- `ALL` at any "Select objects" prompt selects every object.
+
 ## 0.4.1 — large drawings
 
 Huge drawings no longer freeze the app. Measured on a 256,000-object, 52 MB DXF:

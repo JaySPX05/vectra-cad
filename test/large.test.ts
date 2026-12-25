@@ -4,6 +4,7 @@ import { parseDxf } from '../src/dxf/parser';
 import { EMPTY_DXF } from '../src/model/template';
 import { newCircle, newLine } from '../src/edit/create';
 import { Scene } from '../src/render/scene';
+import { Editor } from '../src/edit/editor';
 
 describe('tokenizer', () => {
   it('reads LF, CRLF and bare CR line breaks, and spaces around codes', () => {
@@ -47,6 +48,20 @@ describe('large drawings', () => {
     tiny.entities.push(c);
     expect(count(new Scene(tiny), c)).toBe(128);
   });
+
+  it('erase, undo and redo work on a drawing with 300,000 entities', () => {
+    const doc = parseDxf(EMPTY_DXF);
+    for (let i = 0; i < 300000; i++) doc.entities.push(newLine(doc, [i, 0], [i, 1], { layer: '0' }));
+    const ed = new Editor(doc, new Scene(doc));
+    const victim = doc.entities[1234];
+    ed.erase([victim]);
+    expect(doc.entities.length).toBe(299999);
+    ed.undo();
+    expect(doc.entities.length).toBe(300000);
+    expect(doc.entities[1234]).toBe(victim);
+    ed.redo();
+    expect(doc.entities).not.toContain(victim);
+  }, 60000);
 
   it('Scene.create builds the same scene in slices', async () => {
     const { doc } = big();
