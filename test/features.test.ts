@@ -213,3 +213,14 @@ describe('moving a dimension value', () => {
     expect(d.point(10)[1]).toBeCloseTo(-25, 6);
   });
 });
+
+import { linetypePicture, STANDARD_LINETYPES } from '../src/model/linetypes';
+import { HATCH_PATTERNS } from '../src/edit/draw';
+describe('own pattern descriptions', () => {
+  it('draws linetype pictures from the dash lengths', () => {
+    expect(linetypePicture([0.5, -0.25], 12)).toBe('___  ___  __');
+    expect(linetypePicture([0, -0.25], 6)).toBe('.  .');
+    expect(STANDARD_LINETYPES.find((l) => l.name === 'DASHDOT')!.desc).toMatch(/^___  \.  ___/);
+    expect(Object.values(HATCH_PATTERNS).every((p) => !/iron|brick|masonry/i.test(p.desc))).toBe(true);
+  });
+});

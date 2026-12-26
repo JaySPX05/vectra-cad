@@ -72,17 +72,21 @@ function solve(A: number[][], b: P2[]): P2[] {
 }
 
 // ---- HATCH --------------------------------------------------------------------------------------
-/** Pattern lines (acadiso.pat, mm): angle deg, base x, y, offset along / across the line, dashes. */
+/**
+ * Pattern lines in mm: angle deg, base x, y, offset along / across the line, dashes. Our own
+ * definitions from plain geometry (ANSI section-line spacing of 1/8" = 3.175 mm); the names are
+ * the industry-standard ones so hatches look the same in other CAD programs.
+ */
 export const HATCH_PATTERNS: Record<string, { desc: string; lines: [number, number, number, number, number, number[]][] }> = {
-  SOLID: { desc: 'Solid fill', lines: [] },
-  ANSI31: { desc: 'ANSI iron, brick, stone masonry', lines: [[45, 0, 0, 0, 3.175, []]] },
-  ANSI32: { desc: 'ANSI steel', lines: [[45, 0, 0, 0, 9.525, []], [45, 4.490128, 0, 0, 9.525, []]] },
-  ANSI37: { desc: 'ANSI lead, zinc, magnesium, insulation', lines: [[45, 0, 0, 0, 3.175, []], [135, 0, 0, 0, 3.175, []]] },
-  NET: { desc: 'Horizontal / vertical grid', lines: [[0, 0, 0, 0, 3.175, []], [90, 0, 0, 0, 3.175, []]] },
-  LINE: { desc: 'Parallel horizontal lines', lines: [[0, 0, 0, 0, 3.175, []]] },
-  DASH: { desc: 'Dashed lines', lines: [[0, 0, 0, 3.175, 3.175, [3.175, -3.175]]] },
-  DOTS: { desc: 'A series of dots', lines: [[0, 0, 0, 0.79375, 1.5875, [0, -1.5875]]] },
-  CROSS: { desc: 'A series of crosses', lines: [[0, 0, 0, 6.35, 6.35, [3.175, -9.525]], [90, 1.5875, -1.5875, 6.35, 6.35, [3.175, -9.525]]] },
+  SOLID: { desc: 'Filled solid', lines: [] },
+  ANSI31: { desc: 'Single 45° lines, 3.175 apart (general section)', lines: [[45, 0, 0, 0, 3.175, []]] },
+  ANSI32: { desc: 'Pairs of 45° lines (steel section)', lines: [[45, 0, 0, 0, 9.525, []], [45, 4.490128, 0, 0, 9.525, []]] },
+  ANSI37: { desc: 'Crossed 45° lines (soft metals, insulation)', lines: [[45, 0, 0, 0, 3.175, []], [135, 0, 0, 0, 3.175, []]] },
+  NET: { desc: 'Square grid', lines: [[0, 0, 0, 0, 3.175, []], [90, 0, 0, 0, 3.175, []]] },
+  LINE: { desc: 'Horizontal lines', lines: [[0, 0, 0, 0, 3.175, []]] },
+  DASH: { desc: 'Horizontal dashes', lines: [[0, 0, 0, 3.175, 3.175, [3.175, -3.175]]] },
+  DOTS: { desc: 'Rows of dots', lines: [[0, 0, 0, 0.79375, 1.5875, [0, -1.5875]]] },
+  CROSS: { desc: 'Small plus signs', lines: [[0, 0, 0, 6.35, 6.35, [3.175, -9.525]], [90, 1.5875, -1.5875, 6.35, 6.35, [3.175, -9.525]]] },
 };
 
 /**

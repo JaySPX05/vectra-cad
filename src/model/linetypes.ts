@@ -4,17 +4,23 @@ import type { DxfDocument } from './database';
 import type { Tx } from '../edit/history';
 import { isMetric } from '../dims/style';
 
-/** AutoCAD's standard linetypes (acad.lin, inches); metric drawings get acadiso.lin's sizes (x 25.4). */
-export const STANDARD_LINETYPES: { name: string; desc: string; pattern: number[] }[] = [
-  { name: 'DASHED', desc: '__ __ __ __ __ __ __ __ __ __ __ __ __ _', pattern: [0.5, -0.25] },
-  { name: 'HIDDEN', desc: '__ __ __ __ __ __ __ __ __ __ __ __ __ __', pattern: [0.25, -0.125] },
-  { name: 'CENTER', desc: '____ _ ____ _ ____ _ ____ _ ____ _ ____', pattern: [1.25, -0.25, 0.25, -0.25] },
-  { name: 'PHANTOM', desc: '______  __  __  ______  __  __  ______', pattern: [1.25, -0.25, 0.25, -0.25, 0.25, -0.25] },
-  { name: 'DOT', desc: '. . . . . . . . . . . . . . . . . . . .', pattern: [0, -0.25] },
-  { name: 'DASHDOT', desc: '__ . __ . __ . __ . __ . __ . __ . __', pattern: [0.5, -0.25, 0, -0.25] },
-  { name: 'DIVIDE', desc: '____ . . ____ . . ____ . . ____ . . ____', pattern: [0.5, -0.25, 0, -0.25, 0, -0.25] },
-  { name: 'BORDER', desc: '__ __ . __ __ . __ __ . __ __ . __ __ .', pattern: [0.5, -0.25, 0.5, -0.25, 0, -0.25] },
-];
+/** Text picture of a dash pattern (dash = underscores, gap = spaces, dot = '.'), drawn from the numbers. */
+export function linetypePicture(pattern: number[], width = 36): string {
+  const one = pattern.map((v) => (v > 0 ? '_'.repeat(Math.max(1, Math.round(v * 6))) : v < 0 ? ' '.repeat(Math.max(1, Math.round(-v * 6))) : '.')).join('');
+  return one.repeat(Math.ceil(width / one.length)).slice(0, width).trimEnd();
+}
+
+/** Common linetypes under their usual names (inches; metric drawings get x 25.4). Our own dash lengths. */
+export const STANDARD_LINETYPES: { name: string; desc: string; pattern: number[] }[] = ([
+  { name: 'DASHED', pattern: [0.5, -0.25] },
+  { name: 'HIDDEN', pattern: [0.25, -0.125] },
+  { name: 'CENTER', pattern: [1.25, -0.25, 0.25, -0.25] },
+  { name: 'PHANTOM', pattern: [1.25, -0.25, 0.25, -0.25, 0.25, -0.25] },
+  { name: 'DOT', pattern: [0, -0.25] },
+  { name: 'DASHDOT', pattern: [0.5, -0.25, 0, -0.25] },
+  { name: 'DIVIDE', pattern: [0.5, -0.25, 0, -0.25, 0, -0.25] },
+  { name: 'BORDER', pattern: [0.5, -0.25, 0.5, -0.25, 0, -0.25] },
+] as { name: string; pattern: number[] }[]).map((d) => ({ ...d, desc: linetypePicture(d.pattern) }));
 
 /** Linetype names in the drawing's LTYPE table, without ByLayer / ByBlock. */
 export function loadedLinetypes(doc: DxfDocument): string[] {
