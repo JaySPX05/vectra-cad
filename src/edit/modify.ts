@@ -5,7 +5,7 @@ import { group, type Group } from '../dxf/groups';
 import { DxfRecord as Rec } from '../dxf/record';
 import { applyDir, type Mat, mul, rotateZ, scale, translate } from '../geom/ocs';
 import { similarity, transformEntity, canTransform, type Similarity } from './transform';
-import { newArc, newLine, type NewProps } from './create';
+import { newArc, newLine, propGroups, type NewProps } from './create';
 import {
   type P2, type Seg, type PVert, bulgeArc, circleToArc, entitySegs, intersectParams, lineLine, lwClosed, lwVerts,
   planarXY, polyPart, polySegs, segDist, segParam, segPoint, setLwVerts, subSeg, vertsFromSegs, writeSeg,
@@ -448,9 +448,7 @@ export function newPolylineVerts(doc: DxfDocument, verts: PVert[], closed: boole
     if (owner) gs.push(group(330, owner));
     gs.push(group(100, 'AcDbEntity'));
   }
-  gs.push(group(8, props.layer));
-  if (props.linetype && !/^bylayer$/i.test(props.linetype)) gs.push(group(6, props.linetype));
-  if (props.color !== undefined && props.color !== 256) gs.push(group(62, props.color));
+  gs.push(...propGroups(doc, props));
   if (doc.isModern) gs.push(group(100, 'AcDbPolyline'));
   gs.push(group(90, verts.length), group(70, closed ? 1 : 0));
   for (const v of verts) gs.push(group(10, v.x), group(20, v.y), ...(Math.abs(v.b) > 1e-12 ? [group(42, v.b)] : []));

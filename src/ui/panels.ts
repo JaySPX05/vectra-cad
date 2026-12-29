@@ -65,8 +65,8 @@ export function colorLabel(aci: number, rgb?: number): string {
   return names[aci] ? `${aci} ${names[aci]}` : `ACI ${aci}`;
 }
 
-const LINEWEIGHTS = [-1, -2, -3, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
-const lwLabel = (v: number) => (v === -1 ? 'ByLayer' : v === -2 ? 'ByBlock' : v === -3 ? 'Default' : `${(v / 100).toFixed(2)} mm`);
+export const LINEWEIGHTS = [-1, -2, -3, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
+export const lwLabel = (v: number) => (v === -1 ? 'ByLayer' : v === -2 ? 'ByBlock' : v === -3 ? 'Default' : `${(v / 100).toFixed(2)} mm`);
 
 // ---- Layers ------------------------------------------------------------------------------------------
 export class LayersPanel {

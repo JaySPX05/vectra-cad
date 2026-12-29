@@ -10,6 +10,7 @@ import { newPoint, newSpline } from '../edit/draw';
 import { bulgeArc, intersectParams, segPoint, type Seg } from '../edit/curves';
 import { arcPoints, circlePoints } from '../geom/tessellate';
 import type { Prim3 } from '../render/prims';
+import { currentTextStyle, listTextStyles, readTextStyle, setCurrentTextStyle } from '../model/textstyles';
 
 const DEG = Math.PI / 180;
 const TAU = Math.PI * 2;
@@ -705,23 +706,33 @@ const JUSTIFY: Record<string, [number, number]> = {
 };
 const JUSTIFY_KW = ['Align', 'Fit', 'Center', 'Middle', 'Right', 'TL', 'TC', 'TR', 'ML', 'MC', 'MR', 'BL', 'BC', 'BR'];
 
+/** TEXT / MTEXT Style option: make another text style current (TEXTSTYLE), as in ZWCAD. */
+async function askTextStyle(app: App, style: string): Promise<string> {
+  const styles = listTextStyles(app.doc);
+  for (;;) {
+    const s = (await app.getText(`Enter style name or [?] <${style}>`, style))?.trim();
+    if (!s) return style;
+    if (s === '?') { app.log(`Text styles: ${styles.join(', ')}`); continue; }
+    const hit = styles.find((x) => x.toUpperCase() === s.toUpperCase());
+    if (!hit) { app.log(`Cannot find text style "${s}".`, 'warn'); continue; }
+    app.editor.styleTx('Text style', (tx) => setCurrentTextStyle(app.doc, hit, tx));
+    return hit;
+  }
+}
+
 async function textCmd(app: App) {
   const st = S.text;
-  const style = app.doc.headerValue('$TEXTSTYLE')?.trim() || 'Standard';
-  app.log(`Current text style:  "${style}"  Text height:  ${fmt(st.height)}`);
+  let style = currentTextStyle(app.doc);
+  const fixed = () => readTextStyle(app.doc, style)?.height ?? 0;
+  app.log(`Current text style:  "${style}"  Text height:  ${fmt(fixed() || st.height)}`);
   let justify = 'Left';
   let p: P2 | null = null, p2: P2 | null = null;
   while (!p) {
     const v = await app.getPoint('Specify start point of text or [Justify/Style]', { keywords: ['Justify', 'Style'] });
     if (v === null) throw new CancelError('');
     if (isPoint(v)) p = v;
-    else if (v === 'Style') {
-      const styles = app.doc.table('STYLE')?.entries.map((e) => e.str(2)).filter(Boolean) ?? ['Standard'];
-      const s = (await app.getText(`Enter style name or [?] <${style}>`, style))?.trim();
-      if (s === '?') app.log(`Text styles: ${styles.join(', ')}`);
-      else if (s && !styles.some((x) => x.toUpperCase() === s.toUpperCase())) app.log(`Cannot find text style "${s}".`, 'warn');
-      else if (s) app.log(`Text style "${s}" is used by the drawing's settings ($TEXTSTYLE).`);
-    } else if (v === 'Justify') {
+    else if (v === 'Style') style = await askTextStyle(app, style);
+    else if (v === 'Justify') {
       const j = await app.getPoint('Enter an option [Align/Fit/Center/Middle/Right/TL/TC/TR/ML/MC/MR/BL/BC/BR]', { keywords: JUSTIFY_KW });
       if (typeof j !== 'string') continue;
       justify = j;
@@ -734,8 +745,8 @@ async function textCmd(app: App) {
       }
     }
   }
-  let height = st.height, rotation = st.rotation;
-  if (justify !== 'Align') {
+  let height = fixed() || st.height, rotation = st.rotation;
+  if (justify !== 'Align' && !fixed()) {
     const h = await askDist(app, 'Specify height', st.height, p);
     if (typeof h === 'number' && h > 0) height = st.height = h;
   }
@@ -751,7 +762,7 @@ async function textCmd(app: App) {
     if (!t) return;
     const off = polar([0, 0], (rotation - 90) * DEG, lineStep * line++);
     const at: P2 = [p[0] + off[0], p[1] + off[1]];
-    const rec = newText(app.doc, at, height, t, rotation, P(app), app.ucs);
+    const rec = newText(app.doc, at, height, t, rotation, P(app), app.ucs, style);
     const [h72, v73] = JUSTIFY[justify];
     if (h72 || v73) {
       const second: P2 = p2 ? [p2[0] + off[0], p2[1] + off[1]] : at;
@@ -767,7 +778,9 @@ async function textCmd(app: App) {
 const ATTACH: Record<string, number> = { TL: 1, TC: 2, TR: 3, ML: 4, MC: 5, MR: 6, BL: 7, BC: 8, BR: 9 };
 async function mtextCmd(app: App) {
   const st = S.mtext;
-  const style = app.doc.headerValue('$TEXTSTYLE')?.trim() || 'Standard';
+  let style = currentTextStyle(app.doc);
+  const fixedH = readTextStyle(app.doc, style)?.height ?? 0;
+  if (fixedH > 0) st.height = fixedH;
   app.log(`Current text style:  "${style}"  Text height:  ${fmt(st.height)}`);
   const a = await needPoint(app, 'Specify first corner');
   let width = 0;
@@ -784,7 +797,8 @@ async function mtextCmd(app: App) {
       if (typeof j === 'string') st.justify = j;
     } else if (v === 'Rotation') { const r = await askAngle(app, 'Specify rotation angle', st.rotation * DEG, a); if (typeof r === 'number') st.rotation = r / DEG; }
     else if (v === 'Width') { const w = await askDist(app, 'Specify width', st.width, a); if (typeof w === 'number') { width = w; break; } }
-    else if (v === 'Line spacing' || v === 'Style' || v === 'Columns') app.log(`${v}: the drawing's defaults are used.`);
+    else if (v === 'Style') { style = await askTextStyle(app, style); const fh = readTextStyle(app.doc, style)?.height ?? 0; if (fh > 0) st.height = fh; }
+    else if (v === 'Line spacing' || v === 'Columns') app.log(`${v}: the drawing's defaults are used.`);
   }
   st.width = width;
   const lines: string[] = [];

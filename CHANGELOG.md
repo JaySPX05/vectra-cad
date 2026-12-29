@@ -4,6 +4,19 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
+## Unreleased — drafting settings, managers, text styles, double-click editing
+
+- New **Drafting Settings** (`DSETTINGS`: DS, SE, DDRMODES) with three tabs: Snap and Grid (F9 snap, F7 grid, spacing, major lines), Polar Tracking (F10, increment and additional angles, absolute or relative to the last segment) and Object Snap.
+- Polar tracking: the cursor locks onto the allowed angles from the last point, with a dotted tracking line and a `Polar: distance < angle` tooltip. Polar and Ortho turn each other off, as in ZWCAD.
+- New object snaps: Perpendicular, Tangent, Extension and Parallel (rest on an endpoint or a line to acquire it). `-OSNAP` takes PER, TAN, EXT, PAR. `OSNAP` (OS) opens the Object Snap tab.
+- New `SNAP` (SN) and `GRID` at the command line. SNAP, GRID and POLAR buttons in the status bar; right-click a button for its settings.
+- **Layer Manager** (`LAYER`: LA, DDLMODES): New, Delete, Set Current, search, and On / Freeze / Lock / Color / Linetype / Lineweight / Plot per layer; double-click a name to rename it (its objects move with it). The command-line version is now `-LAYER` (-LA).
+- **Linetype Manager** (`LINETYPE`: LT, LTYPE, DDLTYPE): Load…, Delete (unused only), Current, details with the global scale (LTSCALE) and the current object scale (CELTSCALE). Command line: `-LINETYPE` (-LT).
+- **Lineweight Settings** (`LWEIGHT`: LW, LINEWEIGHT): current lineweight for new objects, units, display, default. Command line: `-LWEIGHT` (-LW). New objects get the current lineweight and linetype scale; a Lineweight dropdown in Home > Properties.
+- **Text Style** (`STYLE`: ST, DDSTYLE): New, Rename, Delete, Set Current; font, height, width factor, oblique angle, backwards, upside down, bold / italic for TrueType, with a preview. Command line: `-STYLE`. The TEXT and MTEXT Style option now switches the style, and new text uses the current one.
+- Ribbon: a text style dropdown (Annotate > Text) and a dimension style dropdown (Annotate > Size & style) list every style in the drawing. Home > Utilities gets Layers…, Linetypes…, Lineweights… and Drafting…. The LT scale box moves to View > Display and the Text button to Annotate, so every tab stays one row high.
+- **Double-click** text, multiline text or a dimension to edit it in a text box over the object (style, height, °/±/⌀; `<>` is a dimension's measured value). Double-clicking any other object shows its properties. `TEXTEDIT` (ED) uses the same box.
+
 ## 0.8.0 — the remaining ZWCAD commands
 
 - New `DIMJOGGED` (JOG): jogged radius dimension. Arc or circle, centre location override, dimension line location, jog location; a small zig-zag at DIMJOGANG. Saved as a radius dimension drawn with the jog (the jog data is Vectra CAD XDATA): it opens anywhere, and Vectra CAD keeps the jog when it redraws it.

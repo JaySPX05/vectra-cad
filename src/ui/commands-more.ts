@@ -10,7 +10,11 @@ import { regionAt } from './commands-edit';
 import { curveOf, dimSizing } from './commands';
 import { ensureAppId, newDimension, regenDimension } from '../dims/create';
 import { BREAK_APP, JOG_APP, readBreaks, writeBreaks, writeJog } from '../dims/extra';
-import { openOptions } from './options';
+import { openDrafting } from './drafting';
+import { openLayerManager, openLineweightSettings, openLinetypeManager, openTextStyle } from './managers';
+import { openTextEditor, isEditableText } from './text-editor';
+import { LINEWEIGHTS, lwLabel } from './panels';
+import { currentTextStyle, listTextStyles, readTextStyle, setCurrentTextStyle, writeTextStyle } from '../model/textstyles';
 import { group, type Group } from '../dxf/groups';
 import { DxfRecord } from '../dxf/record';
 import { writeDxf } from '../dxf/writer';
@@ -664,29 +668,13 @@ async function oopsCmd(app: App) {
 
 // ---- TEXTEDIT (DDEDIT) -----------------------------------------------------------------------------------------------
 async function texteditCmd(app: App) {
-  const ok = (r: DxfRecord) => ['TEXT', 'MTEXT', 'DIMENSION', 'ATTDEF'].includes(r.type);
   let edits = 0;
   for (;;) {
-    const s = await app.getEntityOr('Select an annotation object or [Undo]', ok, ['Undo']);
+    const s = await app.getEntityOr('Select an annotation object or [Undo]', isEditableText, ['Undo']);
     if (s === null) return;
     if (s === 'Undo') { if (edits) { app.editor.undo(); edits--; } continue; }
     if (typeof s === 'string') continue;
-    const r = s.rec;
-    if (r.type === 'DIMENSION') {
-      const cur = r.get(1) || '<>';
-      const t = await app.getText(`Enter new dimension text <${cur}>`, cur);
-      if (t !== null) { app.editor.setDimensionText(r, t === '<>' ? '' : t); edits++; }
-      continue;
-    }
-    const code = r.type === 'ATTDEF' ? 1 : 1;
-    const cur = r.type === 'MTEXT' ? [r.get(3) ?? '', r.get(1) ?? ''].join('').replace(/\\P/g, ' / ') : r.get(code) ?? '';
-    const t = await app.getText(`Enter new text <${cur}>`, cur);
-    if (t === null || t === cur) continue;
-    app.editor.change('Edit text', (k) => {
-      k.touch(r);
-      if (r.type === 'MTEXT') { r.groups = r.groups.filter((g) => g.code !== 3); r.set(1, t.replace(/ \/ /g, '\\P')); } else r.set(code, t);
-    });
-    edits++;
+    if (await openTextEditor(app, s.rec)) edits++;
   }
 }
 
@@ -1163,17 +1151,97 @@ async function laycurCmd(app: App) {
 }
 
 // ---- OSNAP / -OSNAP ----------------------------------------------------------------------------------------------------
-const SNAP_CODES: Record<string, SnapKind> = { END: 'endpoint', MID: 'midpoint', CEN: 'center', QUA: 'quadrant', INT: 'intersection', INS: 'insertion', NOD: 'node', NEA: 'nearest' };
+const SNAP_CODES: Record<string, SnapKind> = { END: 'endpoint', MID: 'midpoint', CEN: 'center', QUA: 'quadrant', INT: 'intersection', INS: 'insertion', NOD: 'node', NEA: 'nearest', PER: 'perpendicular', TAN: 'tangent', EXT: 'extension', PAR: 'parallel' };
 async function osnapCl(app: App) {
   const cur = Object.entries(SNAP_CODES).filter(([, k]) => app.opts.snapModes.includes(k)).map(([c]) => c).join(',') || 'NONe';
   const t = ((await app.getText(`Current osnap modes: ${cur}  Enter list of object snap modes`, cur)) ?? '').trim().toUpperCase();
   if (!t) return;
   if (/^(NON|NONE|OFF)$/.test(t)) { app.snapOn = false; app.emit(app.onView); return app.log('<Osnap off>'); }
   const modes = t.split(/[,\s]+/).map((c) => SNAP_CODES[c.slice(0, 3)]).filter(Boolean);
-  if (!modes.length) return app.log('Use END, MID, CEN, QUA, INT, INS, NOD, NEA (comma separated) or NONe.', 'warn');
+  if (!modes.length) return app.log('Use END, MID, CEN, QUA, INT, INS, NOD, NEA, PER, TAN, EXT, PAR (comma separated) or NONe.', 'warn');
   app.setOption('snapModes', [...new Set(modes)]);
   app.snapOn = true;
   app.emit(app.onView);
+}
+
+// ---- SNAP / GRID (command line) -------------------------------------------------------------------------------------
+async function snapCmd(app: App) {
+  const o = app.opts;
+  const v = await app.getPoint(`Specify snap spacing or [ON/OFF/Aspect] <${fmt(o.snapX)}>`, { keywords: ['ON', 'OFF', 'Aspect'], allowEmpty: true, rawNumber: true });
+  if (v === null) return;
+  if (v === 'ON' || v === 'OFF') { app.gridSnapOn = v === 'ON'; app.emit(app.onView); return app.log(`<Snap ${v === 'ON' ? 'on' : 'off'}>`); }
+  if (v === 'Aspect') {
+    const x = await askDist(app, 'Specify horizontal spacing', o.snapX);
+    const y = await askDist(app, 'Specify vertical spacing', o.snapY);
+    if (typeof x === 'number' && x > 0) app.setOption('snapX', x);
+    if (typeof y === 'number' && y > 0) app.setOption('snapY', y);
+  } else if (typeof v === 'string' && Number(v) > 0) { app.setOption('snapX', Number(v)); app.setOption('snapY', Number(v)); }
+  else if (typeof v === 'string') return app.log('Requires a positive number or an option keyword.', 'warn');
+  app.gridSnapOn = true;
+  app.emit(app.onView);
+}
+async function gridCmd(app: App) {
+  const o = app.opts;
+  const v = await app.getPoint(`Specify grid spacing(X) or [ON/OFF/Snap/Major/Aspect] <${fmt(o.gridX)}>`, { keywords: ['ON', 'OFF', 'Snap', 'Major', 'Aspect'], allowEmpty: true, rawNumber: true });
+  if (v === null) return;
+  if (v === 'ON' || v === 'OFF') { app.gridOn = v === 'ON'; app.emit(app.onView); app.redraw(); return; }
+  if (v === 'Snap') { app.setOption('gridX', o.snapX); app.setOption('gridY', o.snapY); }
+  else if (v === 'Major') {
+    const n = await app.getText(`Specify the number of grid divisions per major grid line <${o.gridMajor}>`, String(o.gridMajor));
+    if (n && Number(n) >= 1) app.setOption('gridMajor', Math.round(Number(n)));
+  } else if (v === 'Aspect') {
+    const x = await askDist(app, 'Specify the horizontal spacing(X)', o.gridX);
+    const y = await askDist(app, 'Specify the vertical spacing(Y)', o.gridY);
+    if (typeof x === 'number' && x > 0) app.setOption('gridX', x);
+    if (typeof y === 'number' && y > 0) app.setOption('gridY', y);
+  } else if (typeof v === 'string' && Number(v) > 0) { app.setOption('gridX', Number(v)); app.setOption('gridY', Number(v)); }
+  else if (typeof v === 'string') return app.log('Requires a positive number or an option keyword.', 'warn');
+  app.gridOn = true;
+  app.emit(app.onView);
+  app.redraw();
+}
+
+// ---- -LWEIGHT / -STYLE (command line) ----------------------------------------------------------------------------------
+async function lweightCl(app: App) {
+  for (;;) {
+    const t = ((await app.getText(`Current lineweight for new objects: ${lwLabel(app.currentLineweight)}  Enter default lineweight for new objects or [?]`)) ?? '').trim();
+    if (!t) return;
+    if (t === '?') { app.log(`ByLayer, ByBlock, Default, ${LINEWEIGHTS.filter((v) => v >= 0).map((v) => (v / 100).toFixed(2)).join(', ')} (mm)`); continue; }
+    const named: Record<string, number> = { BYLAYER: -1, BYBLOCK: -2, DEFAULT: -3 };
+    const up = t.toUpperCase().replace(/MM$/, '').trim();
+    const v = named[up] ?? (Number(up) >= 0 ? Math.round(Number(up) * 100) : NaN);
+    const near = Number.isNaN(v) ? undefined : v < 0 ? v : LINEWEIGHTS.filter((x) => x >= 0).reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+    if (near === undefined) { app.log('Enter a lineweight in mm, ByLayer, ByBlock or Default.', 'warn'); continue; }
+    app.setCurrentLineweight(near);
+    return app.log(`New objects: lineweight ${lwLabel(near)}.`);
+  }
+}
+async function styleCl(app: App) {
+  const cur = currentTextStyle(app.doc);
+  let name = '';
+  for (;;) {
+    name = ((await app.getText(`Enter name of text style or [?] <${cur}>`, cur)) ?? '').trim();
+    if (name === '?') { app.log(`Text styles: ${listTextStyles(app.doc).join(', ')}`); continue; }
+    break;
+  }
+  if (!name) return;
+  const old = readTextStyle(app.doc, name);
+  if (!old) app.log(`New style.`);
+  const d = old ?? { name, font: 'txt.shx', bigFont: '', height: 0, widthFactor: 1, oblique: 0, backwards: false, upsideDown: false, bold: false, italic: false };
+  d.font = ((await app.getText(`Specify full font name or font filename <${d.font}>`, d.font)) ?? '').trim() || d.font;
+  const num = async (msg: string, def: number, ok: (n: number) => boolean) => {
+    const t = ((await app.getText(`${msg} <${fmt(def)}>`, fmt(def))) ?? '').trim();
+    return t && ok(Number(t)) ? Number(t) : def;
+  };
+  d.height = await num('Specify height of text', d.height, (n) => n >= 0);
+  d.widthFactor = await num('Specify width factor', d.widthFactor, (n) => n > 0);
+  d.oblique = await num('Specify obliquing angle', d.oblique, (n) => Math.abs(n) <= 85);
+  d.backwards = await askYesNo(app, 'Display text backwards?', d.backwards);
+  d.upsideDown = await askYesNo(app, 'Display text upside-down?', d.upsideDown);
+  try {
+    app.editor.styleTx('Text style', (tx) => { writeTextStyle(app.doc, { ...d, name: old?.name ?? name }, tx); setCurrentTextStyle(app.doc, old?.name ?? name, tx); });
+    app.log(`"${old?.name ?? name}" is now the current text style.`);
+  } catch (e) { app.log((e as Error).message, 'warn'); }
 }
 
 // ---- UNDO / U -------------------------------------------------------------------------------------------------------
@@ -1227,7 +1295,7 @@ export const MORE_ZW_COMMANDS: CommandDef[] = [
   { name: 'DRAWORDER', aliases: ['DR'], help: 'Draw order: [Above objects/Under objects/Front/Back]', run: draworderCmd },
   { name: 'ERASE', aliases: ['E', 'DEL'], help: 'Erase objects (OOPS brings back the last ones)', run: eraseCmd },
   { name: 'OOPS', aliases: ['OO'], help: 'Restore the objects erased last', run: oopsCmd },
-  { name: 'TEXTEDIT', aliases: ['ED', 'DDEDIT'], help: 'Edit text, multiline text or dimension text: select objects one after another, [Undo]', run: texteditCmd },
+  { name: 'TEXTEDIT', aliases: ['ED', 'DDEDIT', 'MTEDIT'], help: 'Edit text, multiline text or dimension text in the text editor box (also double-click): select objects one after another, [Undo]', run: texteditCmd },
   { name: 'GROUP', aliases: ['G', '-GROUP'], help: 'Groups: [?/Order/Add/Remove/Explode/REName/Selectable/Create]; picking a member selects the group', run: groupCmd },
   { name: 'UNGROUP', aliases: [], help: 'Remove a group (its objects stay)', run: ungroupCmd },
   { name: 'WBLOCK', aliases: ['W', '-WBLOCK'], help: 'Write objects, a block or the whole drawing to a new DXF file', run: wblockCmd },
@@ -1236,7 +1304,16 @@ export const MORE_ZW_COMMANDS: CommandDef[] = [
   { name: 'DIST', aliases: ['DI'], help: 'Distance and angle between points, or [Multiple points]', run: distCmd },
   { name: 'ID', aliases: [], help: 'Coordinates of a point', run: idCmd },
   { name: 'ZOOM', aliases: ['Z', 'ZE'], help: 'Zoom: window, nX, [All/Center/Dynamic/Extents/Previous/Scale/Window/Object], Enter = real time', run: (app) => zoomCmd(app) },
-  { name: 'LAYER', aliases: ['LA', '-LAYER', 'CLAYER', 'DDLMODES'], help: 'Layers at the command line: [?/Make/Set/New/ON/OFF/Color/Ltype/Freeze/Thaw]', run: layerCmd },
+  { name: 'LAYER', aliases: ['LA', 'DDLMODES'], help: 'Layer Manager: new, delete, current, rename, on/off, freeze, lock, colour, linetype, lineweight, plot', run: async (app) => { openLayerManager(app); } },
+  { name: '-LAYER', aliases: ['-LA', 'CLAYER'], help: 'Layers at the command line: [?/Make/Set/New/ON/OFF/Color/Ltype/Freeze/Thaw/LOck/Unlock/stAte]', run: layerCmd },
+  { name: 'LINETYPE', aliases: ['LT', 'LTYPE', 'DDLTYPE'], help: 'Linetype Manager: load, delete, current, global and object scale', run: async (app) => { openLinetypeManager(app); } },
+  { name: 'LWEIGHT', aliases: ['LW', 'LINEWEIGHT'], help: 'Lineweight Settings: current lineweight, units, display, default', run: async (app) => { openLineweightSettings(app); } },
+  { name: '-LWEIGHT', aliases: ['-LW', 'CELWEIGHT'], help: 'Lineweight for new objects at the command line', run: lweightCl },
+  { name: 'STYLE', aliases: ['ST', 'DDSTYLE'], help: 'Text Style: new, rename, delete, set current; font, height, width factor, oblique', run: async (app) => { openTextStyle(app); } },
+  { name: '-STYLE', aliases: [], help: 'Text styles at the command line: name, font, height, width, oblique, backwards, upside-down', run: styleCl },
+  { name: 'DSETTINGS', aliases: ['DS', 'SE', 'DDRMODES'], help: 'Drafting Settings: Snap and Grid, Polar Tracking, Object Snap', run: async (app) => { openDrafting(app); } },
+  { name: 'SNAP', aliases: ['SN'], help: 'Snap spacing: spacing or [ON/OFF/Aspect] (F9)', run: snapCmd },
+  { name: 'GRID', aliases: [], help: 'Grid display: spacing or [ON/OFF/Snap/Major/Aspect] (F7)', run: gridCmd },
   { name: 'LAYOFF', aliases: [], help: 'Turn off the layer of each object you pick', run: (app) => layOnOff(app, 'LAYOFF') },
   { name: 'LAYON', aliases: [], help: 'Turn on every layer', run: async (app) => { layerChange(app, 'LAYON', (l) => setOn(l, true), layerNames(app)); app.log('All layers have been turned on.'); } },
   { name: 'LAYFRZ', aliases: [], help: 'Freeze the layer of each object you pick', run: (app) => layOnOff(app, 'LAYFRZ') },
@@ -1245,8 +1322,8 @@ export const MORE_ZW_COMMANDS: CommandDef[] = [
   { name: 'LAYUNISO', aliases: [], help: 'Restore the layers turned off by LAYISO', run: layunisoCmd },
   { name: 'LAYMCH', aliases: [], help: 'Change objects to the layer of another object (or a named layer)', run: laymchCmd },
   { name: 'LAYCUR', aliases: [], help: 'Change objects to the current layer', run: laycurCmd },
-  { name: 'OSNAP', aliases: ['OS', 'DDOSNAP'], help: 'Object snap settings (Options, Drafting tab)', run: async (app) => openOptions(app, 'Drafting') },
-  { name: '-OSNAP', aliases: [], help: 'Object snap modes at the command line: END,MID,CEN,QUA,INT,INS,NOD,NEA or NONe', run: osnapCl },
+  { name: 'OSNAP', aliases: ['OS', 'DDOSNAP'], help: 'Object snap settings (Drafting Settings, Object Snap tab)', run: async (app) => { openDrafting(app, 'Object Snap'); } },
+  { name: '-OSNAP', aliases: ['-OS'], help: 'Object snap modes at the command line: END,MID,CEN,QUA,INT,INS,NOD,NEA,PER,TAN,EXT,PAR or NONe', run: osnapCl },
   { name: 'BOUNDARY', aliases: ['BO', '-BOUNDARY'], help: 'Closed polylines around the areas you pick inside (from any lines, arcs, circles and polylines)', run: boundaryCmd },
   { name: 'REVCLOUD', aliases: [], help: 'Revision cloud: [Arc length/Object/Rectangular/Polygonal/Freehand/Style]', run: revcloudCmd },
   { name: 'DIMJOGGED', aliases: ['JOG', 'DJO'], help: 'Jogged radius dimension: arc or circle, centre location override, dimension line location, jog location', run: dimjoggedCmd },

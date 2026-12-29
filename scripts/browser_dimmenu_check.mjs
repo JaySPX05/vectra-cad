@@ -24,7 +24,7 @@ await page.screenshot({ path: join(out, 'toolbar.png'), clip: { x: 0, y: 0, widt
 
 // each entry starts its command (prompt appears), Esc cancels
 for (const v of await pane.evaluate((p) => [...p.querySelectorAll('[data-cmd]')].map((b) => b.dataset.cmd))) {
-  await page.click(`[data-cmd=${v}]`);
+  await page.click(`[data-cmd=${v}]:visible`);
   await page.waitForTimeout(120);
   const prompt = await page.locator('.cmd-prompt').innerText();
   console.log(v.padEnd(12), '->', prompt);

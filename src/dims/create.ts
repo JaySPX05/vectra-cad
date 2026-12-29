@@ -3,7 +3,7 @@ import { DxfRecord, type Vec3 } from '../dxf/record';
 import type { DxfBlock, DxfDocument } from '../model/database';
 import { Ucs } from '../model/ucs';
 import type { Tx } from '../edit/history';
-import { ensureLayer, type NewProps } from '../edit/create';
+import { ensureLayer, propGroups, type NewProps } from '../edit/create';
 import { apply, applyDir, isDefaultExtrusion, wcsToOcs } from '../geom/ocs';
 import { buildDimension, DIM_TYPE } from './build';
 import { type DynText, dynamicHeight, readDynamic, writeDynamic, XDATA_APP } from './dynamic';
@@ -197,8 +197,7 @@ function dimensionRecord(doc: DxfDocument, spec: DimSpec, ucs: Ucs, props: NewPr
     if (owner) gs.push(group(330, owner));
     gs.push(group(100, 'AcDbEntity'));
   }
-  gs.push(group(8, props.layer));
-  if (props.color !== undefined && props.color !== 256) gs.push(group(62, props.color));
+  gs.push(...propGroups(doc, props, false));
   gs.push(...S('AcDbDimension'));
   gs.push(group(2, '*D0'), ...defs, ...pt(11, userText ?? [0, 0, 0]), group(70, type | 32 | (userText ? 128 : 0)), group(71, 5), group(42, 0), group(1, spec.text ?? ''), group(3, st.name));
   if (spec.textAngle !== undefined) gs.push(group(53, spec.textAngle));

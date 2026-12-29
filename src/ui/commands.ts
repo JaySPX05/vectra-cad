@@ -97,7 +97,7 @@ export async function needPoint(app: App, msg: string, opts: Parameters<App['get
 }
 
 export function props(app: App) {
-  return { layer: app.currentLayer, color: app.currentColor, linetype: app.currentLinetype };
+  return { layer: app.currentLayer, color: app.currentColor, linetype: app.currentLinetype, lineweight: app.currentLineweight, ltscale: app.doc.headerNum('$CELTSCALE', 1) };
 }
 
 // ---- commands -----------------------------------------------------------------------------------
@@ -861,7 +861,7 @@ const COMMANDS: CommandDef[] = [
     },
   },
   {
-    name: 'LINETYPE', aliases: ['LT', 'CELTYPE', 'LTYPE', 'DDLTYPE'], help: 'Linetype for new objects (standard linetypes such as DASHED, HIDDEN, CENTER load automatically)',
+    name: '-LINETYPE', aliases: ['-LT', 'CELTYPE', '-LTYPE'], help: 'Linetype for new objects at the command line (standard linetypes such as DASHED, HIDDEN, CENTER load automatically)',
     async run(app) {
       const v = ((await app.getText(`Enter linetype name [ByLayer/ByBlock/Continuous/${STANDARD_LINETYPES.map((d) => d.name).join('/')}]`, app.currentLinetype)) ?? '').trim();
       if (!v) return;

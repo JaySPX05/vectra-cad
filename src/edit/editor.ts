@@ -351,7 +351,7 @@ export class Editor {
   }
 
   /** Layer state changes are table edits and affect many entities. */
-  setLayerState(name: string, change: { on?: boolean; frozen?: boolean; color?: number }) {
+  setLayerState(name: string, change: { on?: boolean; frozen?: boolean; locked?: boolean; color?: number; linetype?: string; lineweight?: number; plot?: boolean }) {
     const layer = this.doc.layer(name);
     if (!layer) return;
     this.run('Layer', (tx) => {
@@ -360,10 +360,65 @@ export class Editor {
       const c = layer.num(62, 7);
       if (change.color !== undefined) layer.set(62, c < 0 ? -Math.abs(change.color) : Math.abs(change.color));
       if (change.on !== undefined) layer.set(62, change.on ? Math.abs(layer.num(62, 7)) : -Math.abs(layer.num(62, 7)));
-      if (change.frozen !== undefined) {
-        const f = layer.num(70, 0);
-        layer.set(70, change.frozen ? f | 1 : f & ~1);
+      const flag = (bit: number, on: boolean) => { const f = layer.num(70, 0); layer.set(70, on ? f | bit : f & ~bit); };
+      if (change.frozen !== undefined) flag(1, change.frozen);
+      if (change.locked !== undefined) flag(4, change.locked);
+      if (change.linetype !== undefined) {
+        const lt = /^continuous$/i.test(change.linetype) ? change.linetype : ensureLinetype(this.doc, change.linetype, tx);
+        if (lt) layer.set(6, lt);
       }
+      // R2000+ only (older drawings have no layer lineweight / plot flag)
+      if (change.lineweight !== undefined && this.doc.version >= 'AC1015') layer.set(370, change.lineweight);
+      if (change.plot !== undefined && this.doc.version >= 'AC1015') layer.set(290, change.plot ? 1 : 0);
+    });
+  }
+
+  /** Objects anywhere in the drawing (model, paper, blocks) on a layer. */
+  layerUseCount(name: string): number {
+    const up = name.toUpperCase();
+    let n = 0;
+    const scan = (list: DxfRecord[]) => { for (const e of list) if (e.layer.toUpperCase() === up) n++; };
+    scan(this.doc.entities);
+    for (const b of this.doc.blocks) scan(b.entities);
+    return n;
+  }
+
+  /** Rename a layer and move every object on it, in one undo step. */
+  renameLayer(from: string, to: string): void {
+    const layer = this.doc.layer(from);
+    if (!layer) throw new Error(`No layer "${from}".`);
+    if (/^(0|defpoints)$/i.test(from)) throw new Error(`Layer ${from} cannot be renamed.`);
+    if (!to.trim() || /[<>/\\":;?*|=`]/.test(to)) throw new Error(`"${to}" is not a valid layer name.`);
+    if (this.doc.layer(to) && to.toUpperCase() !== from.toUpperCase()) throw new Error(`A layer named "${to}" already exists.`);
+    const up = from.toUpperCase();
+    this.run('Rename layer', (tx) => {
+      tx.touch(layer);
+      layer.set(2, to);
+      const scan = (list: DxfRecord[]) => {
+        for (const e of list) {
+          if (e.layer.toUpperCase() === up) { tx.touch(e); e.set(8, to); }
+          for (const c of e.children ?? []) if (c.layer.toUpperCase() === up) { tx.touch(c); c.set(8, to); }
+        }
+      };
+      scan(this.doc.entities);
+      for (const b of this.doc.blocks) { scan(b.entities); if (b.begin.layer.toUpperCase() === up) { tx.touch(b.begin); b.begin.set(8, to); } }
+      if ((this.doc.headerValue('$CLAYER') ?? '').trim().toUpperCase() === up) setHeaderGroups(this.doc, '$CLAYER', [group(8, to)], tx);
+      tx.global = true;
+    });
+  }
+
+  /** Delete an empty layer (never 0, Defpoints or one with objects). */
+  deleteLayer(name: string): void {
+    const table = this.doc.table('LAYER');
+    const layer = this.doc.layer(name);
+    if (!table || !layer) throw new Error(`No layer "${name}".`);
+    if (/^(0|defpoints)$/i.test(name)) throw new Error(`Layer ${name} cannot be deleted.`);
+    if (this.layerUseCount(name)) throw new Error(`Layer "${name}" has objects on it and cannot be deleted.`);
+    this.run('Delete layer', (tx) => {
+      const arr = tx.touchArray(table.entries);
+      arr.splice(arr.indexOf(layer), 1);
+      tx.global = true;
+      this.doc.invalidateHandles();
     });
   }
 

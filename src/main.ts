@@ -10,10 +10,12 @@ import { desktop } from './desktop';
 import { PRESET_VIEWS, sameDir } from './geom/view';
 import type { VisualStyle } from './render/canvas';
 import { Ucs, namedUcsList } from './model/ucs';
-import { buildRibbon, cmdButton, numberField, propertiesGroup, ribbonGroup } from './ui/ribbon';
+import { buildRibbon, cmdButton, numberField, propertiesGroup, ribbonGroup, styleFields } from './ui/ribbon';
 import { getViewRes } from './geom/tessellate';
 import { btn, modal } from './ui/dimstyle-dialog';
 import type { CloseChoice } from './ui/app';
+import { openDrafting } from './ui/drafting';
+import { isEditableText, openTextEditor } from './ui/text-editor';
 
 // Roman S mode (ROMANS command) is remembered per browser; on by default.
 try {
@@ -95,8 +97,20 @@ const toggle = (label: string, title: string, get: () => boolean, set: (v: boole
   sync();
   return { el: b, sync };
 };
-const snapT = toggle('OSNAP', 'Object snap (F3)', () => app.snapOn, (v) => (app.snapOn = v));
-const orthoT = toggle('ORTHO', 'Ortho mode (F8)', () => app.orthoOn, (v) => (app.orthoOn = v));
+const gridSnapT = toggle('SNAP', 'Snap mode (F9) — right-click for settings', () => app.gridSnapOn, (v) => (app.gridSnapOn = v));
+const gridT = toggle('GRID', 'Grid display (F7) — right-click for settings', () => app.gridOn, (v) => (app.gridOn = v));
+const orthoT = toggle('ORTHO', 'Ortho mode (F8)', () => app.orthoOn, (v) => app.setOrtho(v));
+const polarT = toggle('POLAR', 'Polar tracking (F10) — right-click for settings', () => app.polarOn, (v) => app.setPolar(v));
+const snapT = toggle('OSNAP', 'Object snap (F3) — right-click for settings', () => app.snapOn, (v) => (app.snapOn = v));
+// right-click a status toggle: its page of Drafting Settings, as in ZWCAD
+for (const [t, page] of [[gridSnapT, 'Snap and Grid'], [gridT, 'Snap and Grid'], [polarT, 'Polar Tracking'], [snapT, 'Object Snap']] as const) {
+  t.el.addEventListener('contextmenu', (e) => { e.preventDefault(); openDrafting(app, page); });
+}
+const syncToggles = () => { for (const t of [gridSnapT, gridT, orthoT, polarT, snapT]) t.sync(); };
+app.onDoubleClick = (rec) => {
+  if (isEditableText(rec)) void openTextEditor(app, rec);
+  else app.showPanel('properties');
+};
 const lwT = toggle('LWT', 'Show lineweights', () => app.lineweights, (v) => (app.lineweights = v));
 // Side panels. Layers + Drawing database is a column that can be hidden (remembered);
 // Properties floats over the drawing and opens when something is selected, or stays open when pinned.
@@ -185,38 +199,46 @@ app.onView.push(() => {
 });
 
 const B = (name: string, label: string, title: string) => cmdButton(cmd, name, label, title);
+/** Buttons in two short rows, so every ribbon tab fits one line and keeps its height. */
+const narrow = (g: HTMLElement, w = 250) => (((g.firstElementChild as HTMLElement).style.maxWidth = `${w}px`), g);
 const labelT = toggle('Aligned & centred', 'New dimensions: label follows the dimension line and stays in its middle', () => app.dimLabelCentred, (v) => app.setDimLabelCentred(v));
 const cursorF = numberField('Crosshair %', 'Crosshair length, % of the drawing area (CURSORSIZE, 1–100)', () => app.cursorSize, (v) => app.setCursorSize(v), 1, 100);
 const viewresF = numberField('VIEWRES', 'Smoothness of circles and arcs (VIEWRES, 1–20000)', () => getViewRes(), (v) => app.setViewRes(v), 1, 20000);
 app.onView.push(() => { cursorF.sync(); viewresF.sync(); });
 
+const [propsG, ltScaleF] = propertiesGroup(app);
+const [textStyleF, dimStyleF] = styleFields(app);
 const ribbon = buildRibbon([
   {
     id: 'home', label: 'Home', groups: [
       ribbonGroup('Draw', B('LINE', 'Line', 'Line (L)'), B('PLINE', 'Polyline', 'Polyline (PL)'), B('CIRCLE', 'Circle', 'Circle (C)'),
         B('ARC', 'Arc', 'Arc through 3 points (A)'), B('RECTANG', 'Rectangle', 'Rectangle (REC)'), B('SPLINE', 'Spline', 'Smooth curve through points (SPL)'),
-        B('POINT', 'Points', 'Multiple points (PO)'), B('HATCH', 'Hatch', 'Fill an area with a pattern (H)'), B('TEXT', 'Text', 'Single-line text (DT)')),
+        B('POINT', 'Points', 'Multiple points (PO)'), B('HATCH', 'Hatch', 'Fill an area with a pattern (H)')),
       ribbonGroup('Modify', B('MOVE', 'Move', 'Move (M)'), B('COPY', 'Copy', 'Copy (CO)'), B('ROTATE', 'Rotate', 'Rotate (RO)'),
         B('SCALE', 'Scale', 'Scale (SC)'), B('STRETCH', 'Stretch', 'Stretch: crossing windows (S)'), B('MIRROR', 'Mirror', 'Mirror (MI)'),
         B('OFFSET', 'Offset', 'Offset (O)'), B('ARRAY', 'Array', 'Rectangular or polar array (AR)'), B('ALIGN', 'Align', 'Align (AL)'),
         B('TRIM', 'Trim', 'Trim (TR)'), B('EXTEND', 'Extend', 'Extend (EX)'), B('FILLET', 'Fillet', 'Fillet (F)'),
         B('EXPLODE', 'Explode', 'Explode (X)'), B('PEDIT', 'Edit polyline', 'Edit polyline: close, open, join, width (PE)'), B('ERASE', 'Erase', 'Erase (E)')),
-      propertiesGroup(app),
-      ribbonGroup('Utilities', B('QSELECT', 'Quick select', 'Select by object type and property (QSELECT)'), B('OPTIONS', 'Options…', 'Options (OP)')),
+      propsG,
+      narrow(ribbonGroup('Utilities', B('LAYER', 'Layers…', 'Layer Manager (LA)'), B('LINETYPE', 'Linetypes…', 'Linetype Manager (LT)'),
+        B('LWEIGHT', 'Lineweights…', 'Lineweight Settings (LW)'), B('QSELECT', 'Quick select', 'Select by object type and property (QSELECT)'),
+        B('DSETTINGS', 'Drafting…', 'Drafting Settings: snap, grid, polar, object snap (DS)'), B('OPTIONS', 'Options…', 'Options (OP)'))),
     ],
   },
   {
     id: 'annotate', label: 'Annotate', groups: [
-      ribbonGroup('Dimensions', B('DIMLINEAR', 'Linear', 'Linear dimension (DLI)'), B('DIMALIGNED', 'Aligned', 'Aligned dimension (DAL)'),
+      narrow(ribbonGroup('Dimensions', B('DIMLINEAR', 'Linear', 'Linear dimension (DLI)'), B('DIMALIGNED', 'Aligned', 'Aligned dimension (DAL)'),
         B('DIMRADIUS', 'Radius', 'Radius dimension (DRA)'), B('DIMDIAMETER', 'Diameter', 'Diameter dimension (DDI)'),
-        B('DIMANGULAR', 'Angular', 'Angular dimension (DAN)'), B('DIMORDINATE', 'Ordinate', 'Ordinate dimension (DOR)')),
-      ribbonGroup('Labels', labelT.el, B('DIMTEDIT', 'Move text', 'Move, centre (C) or rotate (A) a dimension label (DIMTEDIT)'),
-        B('DIMEDIT', 'Edit text…', 'Change the label text (DIMEDIT)')),
+        B('DIMANGULAR', 'Angular', 'Angular dimension (DAN)'), B('DIMORDINATE', 'Ordinate', 'Ordinate dimension (DOR)'))),
+      narrow(ribbonGroup('Labels', labelT.el, B('DIMTEDIT', 'Move text', 'Move, centre (C) or rotate (A) a dimension label (DIMTEDIT)'),
+        B('DIMEDIT', 'Edit text…', 'Change the label text (DIMEDIT)'))),
       ribbonGroup('Leaders & marks', B('MLEADER', 'Leader', 'Leader with text (MLD)'), B('CENTERMARK', 'Center mark', 'Centre lines on circles and arcs (CM)')),
-      ribbonGroup('Size & style', B('DIMTXT', 'Height…', 'Label height (DIMTXT)'), B('DIMDYN', 'Dynamic…', 'Dynamic label height (DIMDYN)'),
+      narrow(ribbonGroup('Size & style', B('DIMTXT', 'Height…', 'Label height (DIMTXT)'), B('DIMDYN', 'Dynamic…', 'Dynamic label height (DIMDYN)'),
         B('DIMSCALE', 'Scale…', 'Dimension scale (DIMSCALE)'), B('DIMSTYLE', 'Style…', 'Dimension Style Manager (D)'),
-        B('DIMUPDATE', 'Update', 'Give dimensions the current style and settings; Enter = all dimensions (DIMUPDATE)')),
-      ribbonGroup('Measure', B('DIST', 'Distance', 'Distance between two points (DI)'), B('ID', 'Point', 'Coordinates of a point (ID)')),
+        B('DIMUPDATE', 'Update', 'Give dimensions the current style and settings; Enter = all dimensions (DIMUPDATE)'), dimStyleF), 330),
+      narrow(ribbonGroup('Text', B('MTEXT', 'Multiline', 'Multiline text (T)'), B('TEXT', 'Single line', 'Single-line text (DT)'),
+        B('TEXTEDIT', 'Edit…', 'Edit text or dimension text (ED, or double-click)'), textStyleF, B('STYLE', 'Styles…', 'Text Style (ST)')), 270),
+      narrow(ribbonGroup('Measure', B('DIST', 'Distance', 'Distance between two points (DI)'), B('ID', 'Point', 'Coordinates of a point (ID)')), 90),
     ],
   },
   {
@@ -231,7 +253,7 @@ const ribbon = buildRibbon([
         orbitBtn, B('REGEN', 'Regen', 'Regenerate the drawing (RE)')),
       ribbonGroup('Views', viewSel, styleSel),
       ribbonGroup('Coordinates', ucsSel, B('UCSICON', 'UCS icon…', 'UCS icon: on, off, at origin (UCSICON)')),
-      ribbonGroup('Display', cursorF.el, viewresF.el),
+      ribbonGroup('Display', cursorF.el, viewresF.el, ltScaleF),
       ribbonGroup('Panels', leftT.el, propsT.el),
     ],
   },
@@ -318,7 +340,7 @@ syncPanels();
 // ---- status bar -------------------------------------------------------------------------------------------
 const coords = h('span.coords', '0, 0');
 const statusInfo = h('span.status-info');
-const status = h('footer.status', coords, snapT.el, orthoT.el, lwT.el, themeT.el, h('span.grow'), statusInfo);
+const status = h('footer.status', coords, gridSnapT.el, gridT.el, orthoT.el, polarT.el, snapT.el, lwT.el, themeT.el, h('span.grow'), statusInfo);
 app.onPrompt.push(() => {
   const [x, y, z] = app.cursorUcs();
   const d = Math.max(0, Math.min(6, Math.ceil(-Math.log10(1 / app.view.s)) + 1));
@@ -435,7 +457,10 @@ window.addEventListener('keydown', (e) => {
   if (mod && k === '1') { e.preventDefault(); propsT.el.click(); return; }
   if (mod && k === '2') { e.preventDefault(); leftT.el.click(); return; }
   if (k === 'F3') { e.preventDefault(); app.snapOn = !app.snapOn; snapT.sync(); app.log(`<Osnap ${app.snapOn ? 'on' : 'off'}>`); return; }
-  if (k === 'F8') { e.preventDefault(); app.orthoOn = !app.orthoOn; orthoT.sync(); app.log(`<Ortho ${app.orthoOn ? 'on' : 'off'}>`); return; }
+  if (k === 'F8') { e.preventDefault(); app.setOrtho(!app.orthoOn); syncToggles(); app.log(`<Ortho ${app.orthoOn ? 'on' : 'off'}>`); return; }
+  if (k === 'F10') { e.preventDefault(); app.setPolar(!app.polarOn); syncToggles(); app.log(`<Polar ${app.polarOn ? 'on' : 'off'}>`); return; }
+  if (k === 'F9') { e.preventDefault(); app.gridSnapOn = !app.gridSnapOn; syncToggles(); app.redraw(); app.log(`<Snap ${app.gridSnapOn ? 'on' : 'off'}>`); return; }
+  if (k === 'F7') { e.preventDefault(); app.gridOn = !app.gridOn; syncToggles(); app.redraw(); app.log(`<Grid ${app.gridOn ? 'on' : 'off'}>`); return; }
   if (t === cmd.input) return; // the command line handles its own keys
   if (k === 'Escape') { app.escape(); return; }
   if ((k === 'Delete' || k === 'Backspace') && app.selection.size && !app.prompt) { e.preventDefault(); cmd.run('ERASE'); return; }
@@ -450,10 +475,10 @@ window.addEventListener('keydown', (e) => {
 
 app.onDocument.push(() => {
   // keep toolbar toggles honest after loads
-  snapT.sync(); orthoT.sync(); lwT.sync();
+  syncToggles(); lwT.sync();
 });
 // Options can change these too
-app.onView.push(() => { snapT.sync(); orthoT.sync(); lwT.sync(); themeT.sync(); });
+app.onView.push(() => { syncToggles(); lwT.sync(); themeT.sync(); });
 
 /** Open: the native dialog in the desktop app, the browser file picker otherwise. */
 async function openDialog() {

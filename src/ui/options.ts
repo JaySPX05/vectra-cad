@@ -1,5 +1,5 @@
 import { DEFAULT_OPTIONS, type App } from './app';
-import type { SnapKind } from './snap';
+import { openDrafting } from './drafting';
 import { h } from './dom';
 import { btn, modal } from './dimstyle-dialog';
 import { ACAD_VERSIONS } from '../model/database';
@@ -42,9 +42,6 @@ export function openOptions(app: App, tab = 'Display') {
   const section = (title: string, ...rows: HTMLElement[]) => h('fieldset.op-group', h('legend', title), ...rows);
 
   const verName = (v: string) => `${ACAD_VERSIONS[v] ?? v} DXF`;
-  const SNAPS: [SnapKind, string][] = [['endpoint', 'Endpoint'], ['midpoint', 'Midpoint'], ['center', 'Center'], ['quadrant', 'Quadrant'],
-    ['intersection', 'Intersection'], ['insertion', 'Insertion'], ['node', 'Node'], ['nearest', 'Nearest']];
-  const setSnap = (k: SnapKind, on: boolean) => app.setOption('snapModes', on ? [...new Set([...o().snapModes, k])] : o().snapModes.filter((m) => m !== k));
 
   // "this drawing" conversion, right now (undoable)
   const convertNow = h('div.op-convert');
@@ -100,12 +97,13 @@ export function openOptions(app: App, tab = 'Display') {
       ),
       h('p.op-hint', 'Open and Save As start in the folder used last (desktop app).')),
     Drafting: () => h('div',
-      section('Object snap',
-        check('Object snap on (F3)', () => app.snapOn, (v) => { app.snapOn = v; app.emit(app.onView); }),
-        h('div.op-snaps', ...SNAPS.map(([k, l]) => check(l, () => o().snapModes.includes(k), (v) => setSnap(k, v)))),
+      section('AutoSnap',
         field('Aperture size (pixels)', range(2, 30, () => o().aperture, (v) => app.setOption('aperture', v))),
       ),
-      section('Drawing aids', check('Ortho mode (F8)', () => app.orthoOn, (v) => { app.orthoOn = v; app.emit(app.onView); }))),
+      section('Drawing aids',
+        check('Ortho mode (F8)', () => app.orthoOn, (v) => app.setOrtho(v)),
+        h('div.btn-row', h('button.btn', { onclick: () => openDrafting(app) }, 'Drafting Settings…')),
+        h('p.op-hint', 'Object snaps, polar tracking, snap and grid are in Drafting Settings (DS).'))),
     Selection: () => h('div',
       section('Pickbox', field('Pickbox size (pixels)', range(1, 20, () => o().pickbox, (v) => app.setOption('pickbox', v)))),
       section('Grips',

@@ -55,7 +55,7 @@ export function btn(label: string, onclick: () => void, attrs: Record<string, st
 }
 
 /** Small prompt dialog; resolves to the text, or null on Cancel. */
-function askText(title: string, label: string, init: string, extra?: HTMLElement): Promise<string | null> {
+export function askText(title: string, label: string, init: string, extra?: HTMLElement): Promise<string | null> {
   return new Promise((resolve) => {
     const inp = h('input.inp', { value: init, 'aria-label': label }) as HTMLInputElement;
     const ok = () => { m.close(); resolve(inp.value.trim()); };

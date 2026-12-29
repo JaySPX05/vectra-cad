@@ -17,7 +17,8 @@ import { Editor } from '../edit/editor';
 import { gripsFor, applyGrip, type Grip } from '../edit/grips';
 import { similarity, transformEntity } from '../edit/transform';
 import { desktop } from '../desktop';
-import { findSnap, type SnapKind, type SnapPoint } from './snap';
+import { endDirection, findSnap, type SnapKind, type SnapPoint, type Track } from './snap';
+import { gridRound, polarTrack, type PolarHit } from '../geom/tracking';
 import { convertVersion } from '../model/version';
 import { ACAD_VERSIONS as VERSION_NAMES } from '../model/database';
 import { EMPTY_DXF } from '../model/template';
@@ -78,7 +79,7 @@ const UNITS: Record<number, string> = { 0: 'unitless', 1: 'in', 2: 'ft', 3: 'mi'
 /** App fields that belong to one open drawing; each drawing tab keeps its own copy. */
 const TAB_FIELDS = [
   'doc', 'scene', 'editor', 'view', 'fileName', 'filePath', 'dirtyFile', 'selection', 'inspected', 'currentLayer',
-  'currentColor', 'currentLinetype', 'ucs', 'ucsHistory', 'viewDirection', 'visualStyle', 'autoFit', 'lastPoint',
+  'currentColor', 'currentLinetype', 'currentLineweight', 'ucs', 'ucsHistory', 'viewDirection', 'visualStyle', 'autoFit', 'lastPoint',
 ] as const;
 type TabState = Record<(typeof TAB_FIELDS)[number], unknown>;
 
@@ -100,10 +101,21 @@ export interface AppOptions {
   saveVersion: string;
   /** Units of new drawings. */
   newUnits: 'mm' | 'in';
+  /** Drafting Settings: snap and grid spacing, grid major line every N, polar increment / extra angles (deg). */
+  snapX: number;
+  snapY: number;
+  gridX: number;
+  gridY: number;
+  gridMajor: number;
+  polarInc: number;
+  polarExtra: number[];
+  /** Polar angles measured from the last segment instead of the X axis. */
+  polarRelative: boolean;
 }
 export const DEFAULT_OPTIONS: AppOptions = {
   snapModes: ['endpoint', 'midpoint', 'center', 'quadrant', 'intersection', 'insertion', 'node'],
   aperture: 10, pickbox: 5, gripSize: 4, gripLimit: 60, hover: true, rightClickEnter: true, saveVersion: '', newUnits: 'mm',
+  snapX: 10, snapY: 10, gridX: 10, gridY: 10, gridMajor: 5, polarInc: 90, polarExtra: [], polarRelative: false,
 };
 function loadOptions(): AppOptions {
   try {
@@ -165,10 +177,26 @@ export class App {
   lineweights = true;
   snapOn = true;
   orthoOn = false;
+  /** Polar tracking (F10), grid display (F7) and grid snap (F9). */
+  polarOn = false;
+  gridOn = false;
+  gridSnapOn = false;
+  /** Where polar tracking put the cursor (for the tracking line and tooltip). */
+  polarHit: PolarHit | null = null;
+  /** Acquired Extension / Parallel tracks (hover over an endpoint or a line). */
+  tracks: Track[] = [];
+  private trackTimer: ReturnType<typeof setTimeout> | null = null;
+  private trackKey = '';
+  /** The point answered before `lastPoint` (polar angles relative to the last segment). */
+  private prevPoint: P2 | null = null;
+  /** Double-click on an object with no command running (set by the page). */
+  onDoubleClick: ((rec: DxfRecord) => void) | null = null;
   currentLayer = '0';
   /** Colour (ACI, 256 = ByLayer) and linetype ('BYLAYER' or a name) for new objects, like CECOLOR / CELTYPE. */
   currentColor = 256;
   currentLinetype = 'BYLAYER';
+  /** Lineweight for new objects (1/100 mm; -1 ByLayer, -2 ByBlock, -3 Default), like CELWEIGHT. */
+  currentLineweight = -1;
   /** New dimensions: label aligned with the dimension line and centred on it (DIMTIH/DIMTOH 0, DIMTIX 1). Remembered. */
   dimLabelCentred = prefNum('vectra.dimLabelCentred', 1, 0, 1) === 1;
   /** Options dialog settings. */
@@ -394,6 +422,7 @@ export class App {
     this.visualStyle = 'wireframe';
     this.currentColor = 256;
     this.currentLinetype = 'BYLAYER';
+    this.currentLineweight = -1;
     this.lastPoint = null;
     this.unsetDoc(); // the next setDocument fills the new tab
   }
@@ -594,6 +623,26 @@ export class App {
     this.emit(this.onDocument);
   }
 
+  /** Lineweight for new objects (1/100 mm; -1 ByLayer, -2 ByBlock, -3 Default). */
+  setCurrentLineweight(lw: number): void {
+    this.currentLineweight = lw;
+    this.emit(this.onDocument);
+  }
+
+  /** Turn polar tracking on or off; ortho goes off with it on, as in ZWCAD. */
+  setPolar(on: boolean): void {
+    this.polarOn = on;
+    if (on) this.orthoOn = false;
+    this.emit(this.onView);
+    this.redraw();
+  }
+  setOrtho(on: boolean): void {
+    this.orthoOn = on;
+    if (on) this.polarOn = false;
+    this.emit(this.onView);
+    this.redraw();
+  }
+
   /** Linetype for new objects ('BYLAYER', 'BYBLOCK' or a loaded name). */
   setCurrentLinetype(name: string): void {
     this.currentLinetype = name;
@@ -684,6 +733,7 @@ export class App {
     const o = this.renderOptions;
     this.renderer.draw(this.scene, this.view, o);
     const ctx = this.renderer.ctx;
+    if (this.gridOn) this.drawGrid(ctx);
     // command / grip preview
     const pv = this.previewPrims();
     if (pv.length) this.renderer.drawPrims(pv, this.view, o, null);
@@ -719,6 +769,7 @@ export class App {
       ctx.strokeRect(Math.min(x0, x1) + 0.5, Math.min(y0, y1) + 0.5, Math.abs(x1 - x0), Math.abs(y1 - y0));
       ctx.restore();
     }
+    this.drawTracking(ctx, base);
     if (this.snap) this.drawSnapMarker(ctx, this.snap);
     this.drawCrosshair(ctx);
     this.renderer.drawTriad(this.scene.rot, this.view);
@@ -774,6 +825,95 @@ export class App {
       ctx.stroke();
     } else {
       ctx.strokeRect(ox - 3, oy - 3, 6, 6);
+    }
+    ctx.restore();
+  }
+
+  /**
+   * GRID (F7): lines on the UCS XY plane, every gridMajor-th one stronger.
+   * shortcut: drawn only in the plan view of the world UCS, upgrade for rotated UCS / 3D views.
+   */
+  private drawGrid(ctx: CanvasRenderingContext2D) {
+    if (!this.ucs.isWorld || !isTopView(this.scene.rot)) return;
+    const { gridX: gx, gridY: gy, gridMajor: m } = this.opts;
+    if (!(gx > 0 && gy > 0)) return;
+    const [x0, y1] = screenToWorld(this.view, 0, 0), [x1, y0] = screenToWorld(this.view, this.view.w, this.view.h);
+    const minor = gx * this.view.s >= 6 && gy * this.view.s >= 6;
+    const major = m > 1 && gx * m * this.view.s >= 6;
+    if (!minor && !major) return;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1;
+    const line = (step: number, alpha: number) => {
+      ctx.strokeStyle = this.dark ? `rgba(160,180,200,${alpha})` : `rgba(60,70,90,${alpha})`;
+      ctx.beginPath();
+      for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) {
+        const [sx] = this.toScreen([x, 0, 0]);
+        ctx.moveTo(Math.round(sx) + 0.5, 0); ctx.lineTo(Math.round(sx) + 0.5, this.view.h);
+      }
+      const stepY = step * (gy / gx);
+      for (let y = Math.ceil(y0 / stepY) * stepY; y <= y1; y += stepY) {
+        const [, sy] = this.toScreen([0, y, 0]);
+        ctx.moveTo(0, Math.round(sy) + 0.5); ctx.lineTo(this.view.w, Math.round(sy) + 0.5);
+      }
+      ctx.stroke();
+    };
+    if (minor) line(gx, 0.12);
+    if (major) line(gx * m, 0.25);
+    ctx.restore();
+  }
+
+  /** Polar tracking ray with its tooltip, and acquired Extension / Parallel tracks. */
+  private drawTracking(ctx: CanvasRenderingContext2D, base: Vec3 | undefined) {
+    const col = '#3fb950';
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = 1;
+    ctx.font = '11px system-ui, sans-serif';
+    const far = (a: P2, b: P2): P2 => {
+      const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, k = (this.view.w + this.view.h) * 2;
+      return [a[0] + (dx / l) * k, a[1] + (dy / l) * k];
+    };
+    for (const t of this.tracks) {
+      const [x, y] = this.toScreen(t.p);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x - 4, y); ctx.lineTo(x + 4, y); ctx.moveTo(x, y - 4); ctx.lineTo(x, y + 4);
+      ctx.stroke();
+    }
+    const s = this.snap;
+    if (s && (s.kind === 'extension' || s.kind === 'parallel')) {
+      const t = this.tracks.find((k) => k.kind === s.kind);
+      const from = s.kind === 'parallel' ? base : this.tracks.filter((k) => k.kind === 'extension')
+        .sort((a, b) => Math.hypot(a.p[0] - s.x, a.p[1] - s.y) - Math.hypot(b.p[0] - s.x, b.p[1] - s.y))[0]?.p;
+      if (t && from) {
+        const a = this.toScreen(from), b = this.toScreen([s.x, s.y, s.z]);
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath();
+        ctx.moveTo(a[0], a[1]);
+        const e = far(a, b);
+        ctx.lineTo(e[0], e[1]);
+        ctx.stroke();
+      }
+    }
+    const ph = this.polarHit;
+    if (ph && base && !this.snap) {
+      const a = this.toScreen(base), b = this.toScreen(this.ucs.toWcs(ph.p));
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      const e = far(a, b);
+      ctx.lineTo(e[0], e[1]);
+      ctx.stroke();
+      const label = `Polar: ${+ph.dist.toFixed(4)} < ${+ph.angle.toFixed(2)}°`;
+      const w = ctx.measureText(label).width + 10;
+      ctx.setLineDash([]);
+      ctx.fillStyle = this.dark ? 'rgba(20,24,30,0.9)' : 'rgba(255,255,255,0.95)';
+      ctx.fillRect(b[0] + 14, b[1] + 14, w, 18);
+      ctx.strokeRect(b[0] + 14.5, b[1] + 14.5, w, 18);
+      ctx.fillStyle = col;
+      ctx.fillText(label, b[0] + 19, b[1] + 27);
     }
     ctx.restore();
   }
@@ -879,6 +1019,19 @@ export class App {
     }
     let [x, y] = this.cursor;
     const base = hg ? ([hg.x, hg.y] as P2) : this.prompt?.kind === 'point' ? this.prompt.base : undefined;
+    this.polarHit = null;
+    if (this.polarOn && base) {
+      const o = this.opts;
+      const lp = this.lastPoint, pp = this.prevPoint;
+      const ref = o.polarRelative && lp && pp && lp[0] === base[0] && lp[1] === base[1] && (lp[0] !== pp[0] || lp[1] !== pp[1])
+        ? (Math.atan2(lp[1] - pp[1], lp[0] - pp[0]) * 180) / Math.PI : 0;
+      const hit = polarTrack(base, [x, y], o.polarInc, o.polarExtra, ref, Math.max(o.aperture, 10) / this.view.s);
+      if (hit) {
+        this.polarHit = hit;
+        return hit.p;
+      }
+    }
+    if (this.gridSnapOn) [x, y] = gridRound([x, y], this.opts.snapX, this.opts.snapY);
     if (this.orthoOn && base) {
       if (Math.abs(x - base[0]) > Math.abs(y - base[1])) y = base[1];
       else x = base[0];
@@ -917,7 +1070,11 @@ export class App {
     const wantsPoint = this.prompt?.kind === 'point' || !!this.hotGrip;
     this.snap = null;
     const noSnap = this.prompt?.kind === 'point' && this.prompt.noSnap;
-    if (wantsPoint && this.snapOn && !noSnap) this.snap = findSnap(this.scene, this.cam[0], this.cam[1], this.opts.aperture / this.view.s, undefined, this.snapModeSet);
+    if (wantsPoint && this.snapOn && !noSnap) {
+      const b = hg ? ([hg.x, hg.y, hg.z] as Vec3) : this.prompt?.kind === 'point' && this.prompt.base ? this.ucs.toWcs(this.prompt.base) : undefined;
+      this.snap = findSnap(this.scene, this.cam[0], this.cam[1], this.opts.aperture / this.view.s, undefined, this.snapModeSet, { base: b, tracks: this.tracks });
+      this.acquireTrack();
+    }
     if (!wantsPoint && !this.box && !this.pan && !this.orbit) {
       const g = this.opts.hover ? this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s) : null;
       const nh = g ? g.rec : null;
@@ -925,6 +1082,41 @@ export class App {
     } else this.hover = null;
     this.emit(this.onPrompt);
     this.redraw();
+  }
+
+  /**
+   * Extension / Parallel: resting the cursor on an endpoint (Extension) or a line (Parallel) for a
+   * moment acquires it (marked +); resting on it again lets it go, as in ZWCAD.
+   */
+  private acquireTrack() {
+    const ext = this.snapModeSet.has('extension'), par = this.snapModeSet.has('parallel');
+    let cand: Track | null = null;
+    const s = this.snap;
+    if (ext && s?.kind === 'endpoint' && s.rec) {
+      const d = endDirection(s.rec, [s.x, s.y]);
+      if (d) cand = { kind: 'extension', p: [s.x, s.y, s.z], dir: d };
+    } else if (par && !s) {
+      const g = this.scene.pick(this.cam[0], this.cam[1], this.opts.aperture / this.view.s, (r) => r.type === 'LINE');
+      if (g) {
+        const a = g.rec.point(10), b = g.rec.point(11);
+        cand = { kind: 'parallel', p: a, dir: [b[0] - a[0], b[1] - a[1]] };
+      }
+    }
+    const key = cand ? `${cand.kind}:${cand.p.map((v) => v.toFixed(6)).join(',')}:${cand.dir.map((v) => v.toFixed(6)).join(',')}` : '';
+    if (key === this.trackKey) return;
+    this.trackKey = key;
+    if (this.trackTimer) clearTimeout(this.trackTimer);
+    this.trackTimer = null;
+    if (!cand) return;
+    const c = cand;
+    this.trackTimer = setTimeout(() => {
+      if (this.trackKey !== key) return;
+      const same = (t: Track) => t.kind === c.kind && t.p.every((v, i) => Math.abs(v - c.p[i]) < 1e-9) && Math.abs(t.dir[0] * c.dir[1] - t.dir[1] * c.dir[0]) < 1e-9;
+      const i = this.tracks.findIndex(same);
+      if (i >= 0) this.tracks.splice(i, 1);
+      else this.tracks = [...this.tracks.filter((t) => t.kind !== 'parallel' || c.kind !== 'parallel'), c].slice(-6);
+      this.redraw();
+    }, 350);
   }
 
   // ---- prompts ----------------------------------------------------------------------------
@@ -957,7 +1149,11 @@ export class App {
     if (!p) return;
     this.prompt = null;
     this.snap = null;
-    if (Array.isArray(value) && typeof value[0] === 'number') this.lastPoint = value as P2;
+    this.tracks = [];
+    if (Array.isArray(value) && typeof value[0] === 'number') {
+      this.prevPoint = this.lastPoint;
+      this.lastPoint = value as P2;
+    }
     (p.resolve as (v: unknown) => void)(value);
     this.emit(this.onPrompt);
     this.redraw();
@@ -966,6 +1162,7 @@ export class App {
     const p = this.prompt;
     if (!p) return;
     this.prompt = null;
+    this.tracks = [];
     p.reject(new CancelError('*Cancel*'));
     this.emit(this.onPrompt);
     this.redraw();
@@ -1089,10 +1286,28 @@ export class App {
       this.answer(this.effectiveCursor());
       return;
     }
+    if (this.hotGrip && e.detail === 2 && !this.hotGrip.moved && this.onDoubleClick && !p) {
+      // the first click of a double-click picked up a grip (e.g. on dimension text): edit the object instead
+      const rec = this.hotGrip.rec;
+      this.hotGrip = null;
+      this.onDoubleClick(rec);
+      this.redraw();
+      return;
+    }
     if (this.hotGrip) {
       // click-click grip editing: second click places the grip
       this.finishGrip();
       return;
+    }
+    if (!p && e.detail === 2 && this.onDoubleClick) {
+      // double-click: edit the text / dimension, or show the object's properties (ZWCAD)
+      const hit = this.scene.pick(this.cam[0], this.cam[1], this.opts.pickbox / this.view.s);
+      if (hit && !this.isLocked(hit.rec)) {
+        this.box = null;
+        this.select([hit.rec], 'replace');
+        this.onDoubleClick(hit.rec);
+        return;
+      }
     }
     if (!p) {
       const tol = (this.opts.gripSize + 2) / this.view.s;

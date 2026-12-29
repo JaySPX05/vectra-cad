@@ -89,8 +89,8 @@ await page.waitForTimeout(300);
 console.log('14) Ctrl+2:', await page.locator('.side.left').isVisible(), '| canvas', await width());
 await page.keyboard.press('Control+2');
 await page.waitForTimeout(300);
-for (const t of ['LA', '']) { await page.keyboard.type(t); await page.keyboard.press('Enter'); await page.waitForTimeout(100); }
-console.log('15) LA command shows Layers:', await page.locator('.side.left').isVisible());
+for (const t of ['LA']) { await page.keyboard.type(t); await page.keyboard.press('Enter'); await page.waitForTimeout(100); }
+console.log('15) LA command opens the Layer Manager:', await page.locator('.modal-title', { hasText: 'Layer Manager' }).count() === 1);
 await page.keyboard.press('Escape');
 
 await browser.close();

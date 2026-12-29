@@ -159,14 +159,15 @@ await page.mouse.move(px + 100, py, { steps: 4 });
 await page.mouse.up();
 await page.keyboard.press('Escape');
 check(!near(await ev(() => window.__app.view.cx), cx0, 1e-6), 'PAN mode moves the view with a left drag');
-await type('OPTIONS');
-await page.click('.ds-tab[data-tab="Drafting"]');
+await type('OSNAP'); // snap modes now live in Drafting Settings > Object Snap
 await page.locator('.op-check', { hasText: 'Midpoint' }).locator('input').uncheck();
+await page.locator('.modal [data-ok]').last().click();
+await type('OPTIONS');
 await page.click('.ds-tab[data-tab="Open and Save"]');
 await page.selectOption('[aria-label="Convert this drawing to"]', 'AC1018');
 await page.locator('.op-convert button', { hasText: 'Convert' }).click();
 check((await ev(() => window.__app.doc.version)) === 'AC1018', 'OPTIONS converts the drawing to AutoCAD 2004');
-check(!(await ev(() => window.__app.opts.snapModes.includes('midpoint'))), 'OPTIONS turns the midpoint snap off');
+check(!(await ev(() => window.__app.opts.snapModes.includes('midpoint'))), 'OSNAP turns the midpoint snap off');
 await shot('04_options');
 await page.locator('.modal button', { hasText: 'OK' }).click();
 await ev(() => window.__app.setOption('snapModes', ['endpoint', 'midpoint', 'center', 'quadrant', 'intersection', 'insertion', 'node']));

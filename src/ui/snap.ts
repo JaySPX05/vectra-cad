@@ -5,7 +5,13 @@ import { vertices } from '../render/geometry';
 import type { EntityGeom } from '../render/prims';
 import type { Scene } from '../render/scene';
 
-export type SnapKind = 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'intersection' | 'insertion' | 'node' | 'nearest';
+export type SnapKind = 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'intersection' | 'insertion' | 'node' | 'nearest'
+  | 'perpendicular' | 'tangent' | 'extension' | 'parallel';
+
+/** An acquired point (Extension: the line goes on past it along `dir`) or line direction (Parallel), in WCS. */
+export interface Track { kind: 'extension' | 'parallel'; p: Vec3; dir: [number, number] }
+/** What the "from a point" snaps need: the prompt's base point (WCS) and the acquired tracks. */
+export interface SnapContext { base?: Vec3; tracks?: Track[] }
 
 /** A snap point in world coordinates. */
 export interface SnapPoint {
@@ -13,6 +19,8 @@ export interface SnapPoint {
   y: number;
   z: number;
   kind: SnapKind;
+  /** The object it was found on (for acquiring Extension tracks). */
+  rec?: DxfRecord;
 }
 
 const DEG = Math.PI / 180;
@@ -168,23 +176,119 @@ function intersect(a: number[], b: number[]): number | null {
 }
 
 const PRIORITY: Record<SnapKind, number> = {
-  endpoint: 0, intersection: 1, center: 2, midpoint: 3, quadrant: 4, insertion: 5, node: 6, nearest: 9,
+  endpoint: 0, intersection: 1, center: 2, midpoint: 3, quadrant: 4, insertion: 5, node: 6, tangent: 7, perpendicular: 7, extension: 8, parallel: 8, nearest: 9,
 };
+
+/** Direction a line / straight polyline runs on past its endpoint `p` (WCS XY), for Extension. */
+export function endDirection(r: DxfRecord, p: [number, number]): [number, number] | null {
+  const at = (q: number[]) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 1e-9;
+  if (r.type === 'LINE') {
+    const a = r.point(10), b = r.point(11);
+    if (at(b)) return [b[0] - a[0], b[1] - a[1]];
+    if (at(a)) return [a[0] - b[0], a[1] - b[1]];
+    return null;
+  }
+  if (r.type === 'LWPOLYLINE' && isDefaultExtrusion(r.point(210, [0, 0, 1])) && !r.all(42).some((b) => Number(b) !== 0)) {
+    const v = vertices(r, 10);
+    if (v.length < 2 || r.num(70, 0) & 1) return null;
+    if (at(v[v.length - 1])) { const a = v[v.length - 2], b = v[v.length - 1]; return [b[0] - a[0], b[1] - a[1]]; }
+    if (at(v[0])) { const a = v[1], b = v[0]; return [b[0] - a[0], b[1] - a[1]]; }
+  }
+  return null;
+}
+
+/** Camera-space distance from (cx, cy) to the segment a = [ax, ay, bx, by]. */
+function segDist(a: number[], cx: number, cy: number): number {
+  const dx = a[2] - a[0], dy = a[3] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((cx - a[0]) * dx + (cy - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(a[0] + dx * t - cx, a[1] + dy * t - cy);
+}
+
+/**
+ * Perpendicular and Tangent from the base point to the object under the cursor (deferred snaps:
+ * the point may be away from the cursor, as in ZWCAD). Worked in the WCS XY plane.
+ * shortcut: plan-view geometry only (the object's Z is kept), upgrade for 3D UCS work if needed.
+ */
+function fromBaseSnaps(scene: Scene, g: EntityGeom, base: Vec3, cx: number, cy: number, tol: number, box: [number, number, number, number], modes?: ReadonlySet<SnapKind>): SnapPoint[] {
+  const out: SnapPoint[] = [];
+  const r = g.rec;
+  const want = (k: SnapKind) => !modes || modes.has(k);
+  if ((r.type === 'CIRCLE' || r.type === 'ARC') && isDefaultExtrusion(r.point(210, [0, 0, 1]))) {
+    const c = r.point(10), rad = r.num(40, 0);
+    const q = project(scene.rot, c);
+    if (rad <= 0 || Math.abs(Math.hypot(q[0] - cx, q[1] - cy) - rad) > tol) return out;
+    const onArc = (x: number, y: number) => {
+      if (r.type === 'CIRCLE') return true;
+      const a0 = r.num(50, 0) * DEG;
+      let a1 = r.num(51, 0) * DEG, a = Math.atan2(y - c[1], x - c[0]);
+      if (a1 <= a0) a1 += Math.PI * 2;
+      while (a < a0) a += Math.PI * 2;
+      return a <= a1 + 1e-9;
+    };
+    const vx = base[0] - c[0], vy = base[1] - c[1], d = Math.hypot(vx, vy);
+    if (d < 1e-12) return out;
+    if (want('perpendicular')) for (const s of [1, -1]) {
+      const x = c[0] + (s * rad * vx) / d, y = c[1] + (s * rad * vy) / d;
+      if (onArc(x, y)) out.push({ x, y, z: c[2], kind: 'perpendicular', rec: r });
+    }
+    if (want('tangent') && d > rad) {
+      const a = Math.atan2(vy, vx), h = Math.acos(rad / d);
+      for (const t of [a + h, a - h]) {
+        const x = c[0] + rad * Math.cos(t), y = c[1] + rad * Math.sin(t);
+        if (onArc(x, y)) out.push({ x, y, z: c[2], kind: 'tangent', rec: r });
+      }
+    }
+    return out;
+  }
+  if (!want('perpendicular') || r.type === 'TEXT' || r.type === 'MTEXT' || r.type === 'INSERT' || r.type.endsWith('DIMENSION')) return out;
+  for (const s of segments(g, box)) {
+    if (segDist(s.a, cx, cy) > tol) continue;
+    const dx = s.w1[0] - s.w0[0], dy = s.w1[1] - s.w0[1], l2 = dx * dx + dy * dy;
+    if (l2 < 1e-24) continue;
+    const t = ((base[0] - s.w0[0]) * dx + (base[1] - s.w0[1]) * dy) / l2;
+    if (t < -1e-9 || t > 1 + 1e-9) continue;
+    out.push({ x: s.w0[0] + dx * t, y: s.w0[1] + dy * t, z: s.w0[2] + (s.w1[2] - s.w0[2]) * t, kind: 'perpendicular', rec: r });
+  }
+  return out;
+}
+
+/** Points on acquired tracks near the cursor: past an endpoint (Extension), or parallel through the base point (Parallel). */
+export function trackSnaps(tracks: Track[], base: Vec3 | undefined, cx: number, cy: number, tol: number, toCam: (p: Vec3) => Vec3): SnapPoint[] {
+  const out: SnapPoint[] = [];
+  for (const t of tracks) {
+    const o = t.kind === 'parallel' ? base : t.p;
+    if (!o) continue;
+    const l = Math.hypot(t.dir[0], t.dir[1]);
+    if (l < 1e-12) continue;
+    const ux = t.dir[0] / l, uy = t.dir[1] / l;
+    const q0 = toCam(o), q1 = toCam([o[0] + ux, o[1] + uy, o[2]]);
+    const ex = q1[0] - q0[0], ey = q1[1] - q0[1], e2 = ex * ex + ey * ey;
+    if (e2 < 1e-24) continue;
+    const s = ((cx - q0[0]) * ex + (cy - q0[1]) * ey) / e2; // world units along the track (parallel projection)
+    if (t.kind === 'extension' && s <= 0) continue; // only beyond the end
+    if (Math.hypot(q0[0] + ex * s - cx, q0[1] + ey * s - cy) > tol) continue;
+    out.push({ x: o[0] + ux * s, y: o[1] + uy * s, z: o[2], kind: t.kind });
+  }
+  return out;
+}
 
 /**
  * Best object snap within `tol` of the camera-space point (cx, cy). Candidates are world
  * points compared after projection, so snapping works in any view; the result is in WCS.
  */
-export function findSnap(scene: Scene, cx: number, cy: number, tol: number, exclude?: Set<DxfRecord>, modes?: ReadonlySet<SnapKind>): SnapPoint | null {
+export function findSnap(scene: Scene, cx: number, cy: number, tol: number, exclude?: Set<DxfRecord>, modes?: ReadonlySet<SnapKind>, ctx: SnapContext = {}): SnapPoint | null {
   const box: [number, number, number, number] = [cx - tol, cy - tol, cx + tol, cy + tol];
   const cands: SnapPoint[] = [];
   const near: EntityGeom[] = [];
+  const deferred: SnapPoint[] = [];
   for (const g of scene.query(box)) {
     if (exclude?.has(g.rec)) continue;
     if (g.bbox && (g.bbox[0] > box[2] || g.bbox[2] < box[0] || g.bbox[1] > box[3] || g.bbox[3] < box[1])) continue;
     near.push(g);
-    cands.push(...recordSnaps(g.rec), ...primSnaps(g));
+    for (const c of [...recordSnaps(g.rec), ...primSnaps(g)]) cands.push({ ...c, rec: g.rec });
+    if (ctx.base && (!modes || modes.has('perpendicular') || modes.has('tangent'))) deferred.push(...fromBaseSnaps(scene, g, ctx.base, cx, cy, tol, box, modes));
   }
+  if (ctx.tracks?.length) cands.push(...trackSnaps(ctx.tracks, ctx.base, cx, cy, tol, (p) => project(scene.rot, p)));
   // apparent intersections between nearby entities, lifted back to 3D along the first segment
   if (near.length <= 40) {
     const segs = near.map((g) => segments(g, box));
@@ -207,6 +311,14 @@ export function findSnap(scene: Scene, cx: number, cy: number, tol: number, excl
     if (score < bestScore) {
       bestScore = score;
       best = c;
+    }
+  }
+  // perpendicular / tangent only when nothing else is under the cursor; the nearest one wins
+  if (!best) {
+    for (const c of deferred) {
+      const q = project(scene.rot, [c.x, c.y, c.z]);
+      const d = Math.hypot(q[0] - cx, q[1] - cy);
+      if (d < bestScore) { bestScore = d; best = c; }
     }
   }
   return best;

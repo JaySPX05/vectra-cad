@@ -2,7 +2,10 @@ import type { App } from './app';
 import type { DxfRecord } from '../dxf/record';
 import type { CommandLine } from './commands';
 import { h } from './dom';
-import { colorLabel, pickAci } from './panels';
+import { colorLabel, LINEWEIGHTS, lwLabel, pickAci } from './panels';
+import { currentTextStyle, listTextStyles, setCurrentTextStyle } from '../model/textstyles';
+import { regenDimension } from '../dims/create';
+import { listStyles as listDimStyles, setCurrent as setCurrentDimStyle } from '../dims/styles-table';
 import { aciSwatchCss } from '../model/aci';
 import { loadedLinetypes, STANDARD_LINETYPES } from '../model/linetypes';
 
@@ -56,11 +59,12 @@ export function buildRibbon(tabs: RibbonTab[]): { strip: HTMLElement; body: HTML
  * Home > Properties: layer, colour, linetype and linetype scale, like AutoCAD's ribbon panel.
  * With objects selected it shows and changes theirs; otherwise it sets what new objects get.
  */
-export function propertiesGroup(app: App): HTMLElement {
+export function propertiesGroup(app: App): [group: HTMLElement, ltScale: HTMLElement] {
   const layerSel = h('select.inp.toolbar-select', { title: 'Layer of the selection, or the current layer for new objects' }) as HTMLSelectElement;
   const colorBtn = h('button.inp.color-btn.rprop', { title: 'Colour of the selection, or for new objects (COLOR)' }) as HTMLButtonElement;
   const ltSel = h('select.inp.toolbar-select', { title: 'Linetype of the selection, or for new objects (LINETYPE)' }) as HTMLSelectElement;
   const ltsIn = h('input.inp.rnum', { title: 'Global linetype scale (LTSCALE)', 'aria-label': 'Linetype scale', size: 5 }) as HTMLInputElement;
+  const lwSel = h('select.inp.toolbar-select', { title: 'Lineweight of the selection, or for new objects (LWEIGHT)', 'aria-label': 'Lineweight' }) as HTMLSelectElement;
 
   const sel = () => [...app.selection];
   /** The selection's common value, null if it varies; undefined with nothing selected. */
@@ -101,6 +105,10 @@ export function propertiesGroup(app: App): HTMLElement {
       ...(unloaded.length ? [h('optgroup', { label: 'Load' }, ...unloaded.map((d) => h('option', { value: d.name }, d.name)))] : []),
     );
     ltSel.value = lt === null ? '' : ['BYLAYER', 'BYBLOCK'].includes(lt!) ? lt! : loaded.find((n) => n.toUpperCase() === lt) ?? 'BYLAYER';
+    // lineweight
+    const lw = s.length ? common((r) => r.num(370, -1)) : app.currentLineweight;
+    lwSel.replaceChildren(...(lw === null ? [h('option', { value: '' }, '*VARIES*')] : []), ...LINEWEIGHTS.map((v) => h('option', { value: String(v) }, lwLabel(v))));
+    lwSel.value = lw === null ? '' : String(lw);
     if (document.activeElement !== ltsIn) ltsIn.value = String(+(app.doc.headerNum('$LTSCALE', 1) || 1).toPrecision(6));
   };
 
@@ -130,6 +138,13 @@ export function propertiesGroup(app: App): HTMLElement {
     if (!name) return app.log(`Linetype ${v} could not be loaded.`, 'warn');
     app.setCurrentLinetype(name);
   });
+  lwSel.addEventListener('change', () => {
+    const v = lwSel.value;
+    lwSel.blur();
+    if (!v) return;
+    if (app.selection.size) app.editor.setGroup(sel(), 370, Number(v) === -1 ? null : Number(v), 'Change lineweight');
+    else app.setCurrentLineweight(Number(v));
+  });
   ltsIn.addEventListener('keydown', (e) => {
     e.stopPropagation(); // typing here is not for the command line
     if (e.key === 'Enter') ltsIn.blur();
@@ -146,9 +161,52 @@ export function propertiesGroup(app: App): HTMLElement {
     h('label.rfield', h('span', 'Layer'), layerSel),
     h('label.rfield', h('span', 'Colour'), colorBtn),
     h('label.rfield', h('span', 'Linetype'), ltSel),
-    h('label.rfield', h('span', 'LT scale'), ltsIn));
+    h('label.rfield', h('span', 'Lineweight'), lwSel));
   g.classList.add('props');
-  return g;
+  return [g, h('label.rfield', h('span', 'LT scale'), ltsIn)];
+}
+
+/**
+ * Text style and dimension style dropdowns, like ZWCAD's. With text (or dimensions) selected
+ * they change those; otherwise they set the current style.
+ */
+export function styleFields(app: App): [text: HTMLElement, dim: HTMLElement] {
+  const tsSel = h('select.inp.toolbar-select', { title: 'Text style (STYLE)', 'aria-label': 'Text style' }) as HTMLSelectElement;
+  const dsSel = h('select.inp.toolbar-select', { title: 'Dimension style (DIMSTYLE)', 'aria-label': 'Dimension style' }) as HTMLSelectElement;
+  const texts = () => [...app.selection].filter((r) => ['TEXT', 'MTEXT', 'ATTDEF'].includes(r.type));
+  const dims = () => [...app.selection].filter((r) => r.type === 'DIMENSION');
+  const sync = () => {
+    if (!app.doc) return;
+    const t = texts();
+    const tv = t.length ? (t.every((r) => r.str(7, 'Standard').toUpperCase() === t[0].str(7, 'Standard').toUpperCase()) ? t[0].str(7, 'Standard') : '') : currentTextStyle(app.doc);
+    const names = listTextStyles(app.doc);
+    tsSel.replaceChildren(...(tv === '' ? [h('option', { value: '' }, '*VARIES*')] : []), ...names.map((n) => h('option', { value: n }, n)));
+    tsSel.value = names.find((n) => n.toUpperCase() === tv.toUpperCase()) ?? tv;
+    const d = dims();
+    const dnames = listDimStyles(app.doc);
+    const dcur = d.length ? (d.every((r) => r.str(3) === d[0].str(3)) ? d[0].str(3) : '') : app.doc.headerValue('$DIMSTYLE')?.trim() || 'Standard';
+    dsSel.replaceChildren(...(dcur === '' ? [h('option', { value: '' }, '*VARIES*')] : []), ...(dnames.length ? dnames : ['Standard']).map((n) => h('option', { value: n }, n)));
+    dsSel.value = dcur;
+  };
+  tsSel.addEventListener('change', () => {
+    const v = tsSel.value;
+    tsSel.blur();
+    if (!v) return;
+    const t = texts();
+    if (t.length) app.editor.setGroup(t, 7, v, 'Change text style');
+    else { app.editor.styleTx('Current text style', (tx) => setCurrentTextStyle(app.doc, v, tx)); app.emit(app.onDocument); }
+  });
+  dsSel.addEventListener('change', () => {
+    const v = dsSel.value;
+    dsSel.blur();
+    if (!v) return;
+    const d = dims();
+    if (d.length) app.editor.change('Change dimension style', (k) => { for (const r of d) { k.touch(r); r.set(3, v); regenDimension(k.doc, r, k.tx); } });
+    else { app.editor.styleTx('Current dimension style', (tx) => setCurrentDimStyle(app.doc, v, tx)); app.emit(app.onDocument); }
+  });
+  app.onDocument.push(sync);
+  app.onSelection.push(sync);
+  return [h('label.rfield', h('span', 'Style'), tsSel), h('label.rfield', h('span', 'Style'), dsSel)];
 }
 
 /** A number box for a setting (crosshair size, VIEWRES...). */

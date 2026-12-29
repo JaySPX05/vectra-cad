@@ -78,14 +78,14 @@ check((await ev(() => { const a = window.__app; const d = a.doc.entities.find((e
 
 // ---- layer Lock, UNDO BEgin/End, GROUP Order -----------------------------------------------------------------------------
 await fresh();
-await type('LAYER', 'M', 'L1', '');
+await type('-LAYER', 'M', 'L1', '');
 await type('LINE', '0,0', '10,0', '', 'LINE', '0,5', '10,5', '');
-await type('LAYER', 'S', '0', 'LO', 'L1', '');
+await type('-LAYER', 'S', '0', 'LO', 'L1', '');
 await type('LINE', '0,10', '10,10', '');
 await ev(() => { const a = window.__app; a.select(a.doc.entities, 'replace'); });
 check((await ev(() => window.__app.selection.size)) === 1, 'LAYER LOck: objects on the locked layer are left out of the selection');
 await ev(() => window.__app.clearSelection());
-await type('LAYER', 'U', 'L1', '');
+await type('-LAYER', 'U', 'L1', '');
 await ev(() => { const a = window.__app; a.select(a.doc.entities, 'replace'); });
 check((await ev(() => window.__app.selection.size)) === 3, 'LAYER Unlock');
 await ev(() => window.__app.clearSelection());

@@ -10,6 +10,18 @@ export interface NewProps {
   layer: string;
   color?: number; // ACI; omitted = BYLAYER
   linetype?: string; // omitted or 'BYLAYER' = by layer
+  lineweight?: number; // 1/100 mm; omitted or -1 = by layer (AutoCAD 2000+ drawings only)
+  ltscale?: number; // object linetype scale; omitted or 1 = none
+}
+
+/** Layer, linetype, colour, linetype scale and lineweight groups of a new entity (AcDbEntity part). */
+export function propGroups(doc: DxfDocument, props: NewProps, linetype = true): Group[] {
+  const gs: Group[] = [group(8, props.layer)];
+  if (linetype && props.linetype && !/^bylayer$/i.test(props.linetype)) gs.push(group(6, props.linetype));
+  if (props.color !== undefined && props.color !== 256) gs.push(group(62, props.color));
+  if (props.ltscale !== undefined && props.ltscale > 0 && props.ltscale !== 1 && doc.isModern) gs.push(group(48, props.ltscale));
+  if (props.lineweight !== undefined && props.lineweight !== -1 && doc.version >= 'AC1015') gs.push(group(370, props.lineweight));
+  return gs;
 }
 
 type P2 = [number, number];
@@ -28,9 +40,7 @@ export function make(doc: DxfDocument, type: string, subclass: string | null, bo
     if (owner) gs.push(group(330, owner));
     gs.push(group(100, 'AcDbEntity'));
   }
-  gs.push(group(8, props.layer));
-  if (props.linetype && !/^bylayer$/i.test(props.linetype)) gs.push(group(6, props.linetype));
-  if (props.color !== undefined && props.color !== 256) gs.push(group(62, props.color));
+  gs.push(...propGroups(doc, props));
   if (modern && subclass) gs.push(group(100, subclass));
   gs.push(...body);
   if (modern) gs.push(...extraSub);
@@ -77,11 +87,12 @@ export function newArc(doc: DxfDocument, c: P2, r: number, startDeg: number, end
   return rec;
 }
 
-export function newText(doc: DxfDocument, p: P2, height: number, text: string, rotDeg: number, props: NewProps, plane: Ucs = Ucs.WORLD): DxfRecord {
+export function newText(doc: DxfDocument, p: P2, height: number, text: string, rotDeg: number, props: NewProps, plane: Ucs = Ucs.WORLD, style?: string): DxfRecord {
   const o = planeOcs(plane);
   const body = [...pt(10, o.point(p)), group(40, height), group(1, text)];
   const rot = o.angle(rotDeg);
   if (rot) body.push(group(50, rot));
+  if (style && !/^standard$/i.test(style)) body.push(group(7, style));
   body.push(...o.extrusion);
   return make(doc, 'TEXT', 'AcDbText', body, props, [group(100, 'AcDbText')]);
 }
