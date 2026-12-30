@@ -925,7 +925,7 @@ export const EDIT_COMMANDS: CommandDef[] = [
   { name: 'MLEADER', aliases: ['MLD'], help: 'Leader: arrowhead, landing, text; or [leader Landing first/Content first/Options]', run: mleaderCmd },
   { name: 'QLEADER', aliases: ['LE'], help: 'Leader with text (same steps as MLEADER)', run: mleaderCmd },
   { name: 'LEADER', aliases: ['LEAD'], help: 'Leader with text (same steps as MLEADER)', run: mleaderCmd },
-  { name: 'BLOCK', aliases: ['B', 'BMAKE', 'BMOD', '-BLOCK'], help: 'Make a block: name or [?], base point, objects, [Retain/Convert to block/Delete]', run: blockCmd },
+  { name: 'BLOCK', aliases: ['B', 'BLO', 'BMAKE', 'BMOD', '-BLOCK'], help: 'Make a block: name or [?], base point, objects, [Retain/Convert to block/Delete]', run: blockCmd },
   { name: 'INSERT', aliases: ['I', '-INSERT', 'DDINSERT', 'INSERTURL'], help: 'Insert a block: name or [?], point or [Basepoint/Scale/X/Y/Z/Rotate], scale, rotation', run: insertCmd },
 ];
 export type { Prim3 };

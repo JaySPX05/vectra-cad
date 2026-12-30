@@ -243,7 +243,7 @@ const ribbon = buildRibbon([
   },
   {
     id: 'insert', label: 'Insert', groups: [
-      ribbonGroup('Block', B('BLOCK', 'Create block', 'Make a named block from objects (B)'), B('INSERT', 'Insert block', 'Insert a block (I)'),
+      ribbonGroup('Block', B('BLOCK', 'Create block', 'Make a named block from objects (B, BLO)'), B('INSERT', 'Insert block', 'Insert a block (I)'),
         B('EXPLODE', 'Explode', 'Break a block back into its objects (X)')),
     ],
   },
