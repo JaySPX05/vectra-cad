@@ -4,7 +4,7 @@ Each version is a GitHub release with the Windows installer attached
 (https://github.com/JaySPX05/vectra-cad/releases). New features go into a new version:
 see "Releasing" in the README.
 
-## Unreleased — drafting settings, managers, text styles, double-click editing
+## 0.9.0 — drafting settings, managers, text styles, double-click editing
 
 - New **Drafting Settings** (`DSETTINGS`: DS, SE, DDRMODES) with three tabs: Snap and Grid (F9 snap, F7 grid, spacing, major lines), Polar Tracking (F10, increment and additional angles, absolute or relative to the last segment) and Object Snap.
 - Polar tracking: the cursor locks onto the allowed angles from the last point, with a dotted tracking line and a `Polar: distance < angle` tooltip. Polar and Ortho turn each other off, as in ZWCAD.
